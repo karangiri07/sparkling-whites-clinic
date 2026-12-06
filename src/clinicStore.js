@@ -1,6 +1,7 @@
 // Shared clinic settings edited in /admin and read by the public booking form.
 // DEMO MODE: stored in this browser (localStorage). To go live, replace load/save with API calls.
 import { clinic } from './data.js';
+import { apiOn, hasAdminKey, fetchBootstrap, putDoctors, putSettings } from './api.js';
 
 const DOCTORS_KEY = 'sw-doctors-v1';
 const SETTINGS_KEY = 'sw-clinic-settings-v1';
@@ -24,9 +25,23 @@ const read = (key, fallback) => { try { const v = JSON.parse(localStorage.getIte
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); window.dispatchEvent(new Event('sw-store')); } catch { /* storage unavailable */ } };
 
 export const getDoctors = () => read(DOCTORS_KEY, DEFAULT_DOCTORS);
-export const saveDoctors = (list) => write(DOCTORS_KEY, list);
+const failed = (e) => window.dispatchEvent(new CustomEvent('sw-sync-error', { detail: e.message }));
+export const saveDoctors = (list) => { write(DOCTORS_KEY, list); if (apiOn() && hasAdminKey()) putDoctors(list).catch(failed); };
 export const getSettings = () => ({ ...DEFAULT_SETTINGS, ...read(SETTINGS_KEY, {}) });
-export const saveSettings = (s) => write(SETTINGS_KEY, s);
+export const saveSettings = (s) => { write(SETTINGS_KEY, s); if (apiOn() && hasAdminKey()) putSettings(s).catch(failed); };
+
+/** Put data from the database into this browser's copy (does not send anything back). */
+export function hydrate({ doctors, settings }) {
+  if (doctors) write(DOCTORS_KEY, doctors);
+  if (settings && Object.keys(settings).length) write(SETTINGS_KEY, settings);
+  applyClinicOverrides();
+}
+
+/** On every page load: if a database is configured, show its doctors, timings and clinic details. */
+export async function syncPublic() {
+  if (!apiOn()) return;
+  try { hydrate(await fetchBootstrap()); } catch { /* offline: keep the last copy */ }
+}
 
 /** Make the public site show the phone/hours the clinic typed in the dashboard. */
 export function applyClinicOverrides() {

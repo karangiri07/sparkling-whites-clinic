@@ -1,6 +1,16 @@
 // Tiny router with clean addresses (no #): /  /dentists  /admin
 const clean = () => window.location.pathname.replace(/\/+$/, '') || '/';
-export const isAdminPath = () => clean() === '/admin';
+// The dashboard is not reachable by typing /admin. It opens only from the (c) in the website footer,
+// which marks this history entry; a typed address has no mark, so it falls back to the home page.
+export const isAdminPath = () => clean() === '/admin' && window.history.state?.swAdmin === true;
+export const hideTypedAdmin = () => {
+  if (clean() === '/admin' && window.history.state?.swAdmin !== true) window.history.replaceState({}, '', '/');
+};
+export function openAdmin() {
+  window.history.pushState({ swAdmin: true }, '', '/admin');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  window.scrollTo(0, 0);
+}
 export const isDentistsPath = () => clean() === '/dentists';
 
 export function navigate(path) {

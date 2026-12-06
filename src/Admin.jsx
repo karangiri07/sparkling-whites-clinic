@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox, Zap, Activity, ArrowLeft, Search, Phone, MessageCircle, Clock, CalendarDays, Info,
-  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2,
+  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown,
 } from 'lucide-react';
 import { clinic } from './data.js';
 import {
   STATUSES, AUTOMATIONS, seedRequests, seedLog, fillTemplate, timeAgo,
 } from './adminData.js';
 import Logo from './Logo.jsx';
-import { getWaConfig, getAdminKey, waSend } from './waApi.js';
+import { getWaConfig, getAdminKey, saveAdminKey, waSend } from './waApi.js';
+import { apiOn, hasAdminKey, adminState, patchStatus, putAutomation, addLogRemote } from './api.js';
+import { hydrate } from './clinicStore.js';
 import { Doctors, ClinicSettings, WhatsAppDash } from './AdminExtra.jsx';
 import { navigate } from './route.js';
 import './admin.css';
@@ -128,7 +130,7 @@ function Requests({ requests, setStatus, ackTemplate }) {
 
                 <div className="req__what">
                   <b>{r.reason}</b>
-                  <small><CalendarDays size={13} aria-hidden="true" /> Prefers {prettyDate(r.date)}</small>
+                  <small><CalendarDays size={13} aria-hidden="true" /> {prettyDate(r.date)}{r.time ? `, ${r.time}` : ""}{r.doctor ? ` · ${r.doctor}` : ""}</small>
                   {r.message && <p>“{r.message}”</p>}
                 </div>
 
@@ -243,6 +245,13 @@ function ActivityLog({ log }) {
 
 export default function Admin() {
   const [tab, setTab] = useState('requests');
+  const [menu, setMenu] = useState(false);
+  const meRef = useRef(null);
+  useEffect(() => {
+    const close = (e) => meRef.current && !meRef.current.contains(e.target) && setMenu(false);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, []);
   const [saved, setSaved] = usePersisted({ status: {}, auto: {}, log: [] });
   const base = useMemo(() => {
     const sample = seedRequests();
@@ -263,42 +272,78 @@ export default function Admin() {
     return () => { document.title = prevTitle; meta.remove(); };
   }, []);
 
-  const requests = base.map((r) => ({ ...r, status: saved.status[r.id] || r.status }));
-  const autos = AUTOMATIONS.map((a) => ({ ...a, ...(saved.auto[a.id] || {}) }));
-  const log = [...saved.log, ...baseLog].sort((a, b) => b.at - a.at);
+  // ── PostgreSQL mode: used when the website has a backend address (VITE_API_URL). Otherwise demo mode.
+  const apiMode = apiOn();
+  const [remote, setRemote] = useState(null);
+  const [dbMsg, setDbMsg] = useState('');
+  const [keyInput, setKeyInput] = useState('');
+  const load = useCallback(async () => {
+    try {
+      const s = await adminState();
+      setRemote(s); setDbMsg('');
+      hydrate({ doctors: s.doctors, settings: s.settings });
+    } catch (e) { setRemote(null); setDbMsg(e.status === 401 ? 'That admin key is not correct.' : `Could not reach the database server: ${e.message}`); }
+  }, []);
+  useEffect(() => {
+    if (!apiMode || !hasAdminKey()) return undefined;
+    load();
+    const t = setInterval(load, 30000);
+    return () => clearInterval(t);
+  }, [apiMode, load]);
+  useEffect(() => {
+    const onErr = (e) => setDbMsg(`Saving to the database failed: ${e.detail}`);
+    window.addEventListener('sw-sync-error', onErr);
+    return () => window.removeEventListener('sw-sync-error', onErr);
+  }, []);
+
+  const requests = remote ? remote.appointments : base.map((r) => ({ ...r, status: saved.status[r.id] || r.status }));
+  const autos = AUTOMATIONS.map((a) => ({ ...a, ...((remote ? remote.automations[a.id] : saved.auto[a.id]) || {}) }));
+  const log = remote ? remote.log : [...saved.log, ...baseLog].sort((a, b) => b.at - a.at);
   const waiting = requests.filter((r) => r.status === 'new').length;
   const ackTemplate = autos.find((a) => a.id === 'ack').template;
 
   const addLog = (text) => ({ id: `u${Date.now()}`, type: 'staff', text, at: Date.now() });
+  const pushLog = (type, text) => {
+    if (remote) addLogRemote(type, text).then(load).catch(() => {});
+    else setSaved((s) => ({ ...s, log: [{ id: `w${Date.now()}`, type, text, at: Date.now() }, ...s.log].slice(0, 40) }));
+  };
 
   const setStatus = (r, status) => {
-    // Keep the public booking demo and dashboard in sync in this browser.
-    try {
-      const rows = JSON.parse(localStorage.getItem('sw-appointments-v2') || '[]');
-      localStorage.setItem('sw-appointments-v2', JSON.stringify(rows.map((item) => item.id === r.id ? { ...item, status } : item)));
-    } catch { /* demo storage unavailable */ }
+    if (remote) {
+      setRemote((s) => ({ ...s, appointments: s.appointments.map((x) => (x.id === r.id ? { ...x, status } : x)) }));
+      patchStatus(r.id, status).then(load).catch((e) => { setDbMsg(e.message); load(); });
+    } else {
+      // demo mode: keep the website's booking demo and this dashboard in sync in this browser
+      try {
+        const rows = JSON.parse(localStorage.getItem('sw-appointments-v2') || '[]');
+        localStorage.setItem('sw-appointments-v2', JSON.stringify(rows.map((item) => (item.id === r.id ? { ...item, status } : item))));
+      } catch { /* demo storage unavailable */ }
+      setSaved((s) => ({ ...s, status: { ...s.status, [r.id]: status }, log: [addLog(`${r.name} marked ${statusLabel(status)}`), ...s.log].slice(0, 40) }));
+    }
     // When WhatsApp is connected and "Booking approval notifications" is on, tell the patient.
     const auto = autos.find((a) => a.id === 'approval-alerts');
     if (auto?.enabled && getWaConfig().backendUrl && getAdminKey() && ['confirmed', 'rejected', 'cancelled'].includes(status) && r.phone) {
       const text = `${fillTemplate(auto.template, r, clinic.name)} Status: ${statusLabel(status)}.`;
       const to = `91${String(r.phone).replace(/\D/g, '').slice(-10)}`;
       waSend(to, text)
-        .then(() => setSaved((s) => ({ ...s, log: [{ id: `w${Date.now()}`, type: 'auto', text: `WhatsApp sent to ${r.name}: ${statusLabel(status)}`, at: Date.now() }, ...s.log].slice(0, 40) })))
-        .catch((e) => setSaved((s) => ({ ...s, log: [{ id: `w${Date.now()}`, type: 'alert', text: `WhatsApp to ${r.name} failed: ${e.message}`, at: Date.now() }, ...s.log].slice(0, 40) })));
+        .then(() => pushLog('auto', `WhatsApp sent to ${r.name}: ${statusLabel(status)}`))
+        .catch((e) => pushLog('alert', `WhatsApp to ${r.name} failed: ${e.message}`));
     }
-    setSaved((s) => ({
-      ...s,
-      status: { ...s.status, [r.id]: status },
-      log: [addLog(`${r.name} marked ${statusLabel(status)}`), ...s.log].slice(0, 40),
-    }));
   };
 
-  const patchAuto = (a, patch, logText) =>
+  const patchAuto = (a, patch, logText) => {
+    if (remote) {
+      const merged = { enabled: a.enabled, template: a.template, ...patch };
+      setRemote((s) => ({ ...s, automations: { ...s.automations, [a.id]: merged } }));
+      putAutomation(a.id, merged).then(() => logText && addLogRemote('staff', logText)).then(load).catch((e) => setDbMsg(e.message));
+      return;
+    }
     setSaved((s) => ({
       ...s,
       auto: { ...s.auto, [a.id]: { ...(s.auto[a.id] || {}), ...patch } },
       log: logText ? [addLog(logText), ...s.log].slice(0, 40) : s.log,
     }));
+  };
 
   const tabs = [
     { id: 'requests', label: 'Requests', icon: Inbox, badge: waiting },
@@ -308,16 +353,36 @@ export default function Admin() {
     { id: 'activity', label: 'Activity', icon: Activity },
     { id: 'clinic', label: 'Clinic', icon: Settings2 },
   ];
-  const logStaff = (text) => setSaved((s) => ({ ...s, log: [addLog(text), ...s.log].slice(0, 40) }));
+  const logStaff = (text) => (remote ? pushLog('staff', text) : setSaved((s) => ({ ...s, log: [addLog(text), ...s.log].slice(0, 40) })));
+  const connect = (e) => { e.preventDefault(); saveAdminKey(keyInput.trim()); load(); };
 
   return (
     <div className="adm">
       <header className="adm__top">
         <div className="container adm__top-in">
-          <Logo href="/" sub="Clinic dashboard" onClick={goHome} />
-          <a className="btn btn--ghost adm__back" href="/" onClick={goHome}>
-            <ArrowLeft size={18} aria-hidden="true" /> <span>Back to website</span>
-          </a>
+          <div className="adm__brand">
+            <Logo href="/" onClick={goHome} />
+            <span className="adm__title"><b>Clinic Dashboard</b><span className="adm__badge"><Crown size={14} aria-hidden="true" /> Admin</span></span>
+          </div>
+          <div className="adm__tools">
+            <button type="button" className="adm__bell" aria-label={`Notifications: ${waiting} waiting`} onClick={() => { setTab('requests'); window.scrollTo(0, 0); }}>
+              <Bell size={22} aria-hidden="true" />{waiting > 0 && <i>{waiting}</i>}
+            </button>
+            <div className="adm__me" ref={meRef}>
+              <button type="button" className="adm__me-btn" aria-expanded={menu} aria-haspopup="true" onClick={() => setMenu(!menu)}>
+                <span className="adm__avatar" aria-hidden="true"><UserRound size={22} /></span>
+                <span className="adm__me-name">Clinic Admin</span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+              {menu && (
+                <ul className="adm__menu">
+                  <li><button type="button" onClick={() => { setTab('clinic'); setMenu(false); }}><Settings2 size={17} aria-hidden="true" /> Clinic details</button></li>
+                  <li><button type="button" onClick={() => { setTab('doctors'); setMenu(false); }}><Stethoscope size={17} aria-hidden="true" /> Doctors</button></li>
+                  <li><a href="/" onClick={goHome}><ArrowLeft size={17} aria-hidden="true" /> Back to website</a></li>
+                </ul>
+              )}
+            </div>
+          </div>
         </div>
       </header>
 
@@ -334,11 +399,26 @@ export default function Admin() {
         </nav>
 
         <main className="adm__main">
-          <div className="demo" role="note">
-            <Info size={18} aria-hidden="true" />
-            <p><b>Demo mode:</b> sample patients, saved in this browser only. Nothing is sent.</p>
-          </div>
+          {!apiMode && (
+            <div className="demo" role="note">
+              <Info size={18} aria-hidden="true" />
+              <p><b>Demo mode:</b> sample patients, saved in this browser only. Nothing is sent.</p>
+            </div>
+          )}
+          {apiMode && remote && (
+            <div className="demo demo--ok" role="status"><Info size={18} aria-hidden="true" /><p><b>Connected to the PostgreSQL database.</b> Changes are saved for everyone and update the website.</p></div>
+          )}
+          {dbMsg && <p className="adm-note adm-note--err" role="alert">{dbMsg}</p>}
+          {apiMode && !remote && (
+            <form className="auto adm-form" onSubmit={connect}>
+              <h2 className="adm-h adm-h--sm">Connect to the database</h2>
+              <p className="hint">Enter the admin key set as <code>ADMIN_API_KEY</code> on the server. It is kept for this browser tab only.</p>
+              <label className="adm-field">Admin key<input type="password" autoComplete="off" value={keyInput} onChange={(e) => setKeyInput(e.target.value)} /></label>
+              <div className="req__actions"><button type="submit" className="btn btn--primary">Connect</button></div>
+            </form>
+          )}
 
+          {(!apiMode || remote) && <>
           {tab === 'requests' && <Stats requests={requests} log={log} />}
 
           {tab === 'requests' && <Requests requests={requests} setStatus={setStatus} ackTemplate={ackTemplate} />}
@@ -352,6 +432,7 @@ export default function Admin() {
               onReset={(a) => patchAuto(a, { template: AUTOMATIONS.find((x) => x.id === a.id).template }, `Message restored for “${a.title}”`)} />
           )}
           {tab === 'activity' && <ActivityLog log={log} />}
+          </>}
         </main>
       </div>
     </div>

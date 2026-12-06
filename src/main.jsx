@@ -4,6 +4,9 @@ import '@fontsource-variable/fraunces';
 import '@fontsource-variable/figtree';
 import App from './App.jsx';
 import './styles.css';
+import { syncPublic } from './clinicStore.js';
+
+syncPublic();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

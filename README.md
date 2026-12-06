@@ -127,3 +127,21 @@ All of this is saved in the browser only (demo). Move `src/clinicStore.js` to AP
 3. In Meta developers → WhatsApp → Configuration: Callback URL `https://YOUR-BACKEND/webhook/whatsapp` and the Verify token shown in the dashboard; subscribe to `messages`.
 4. In `/admin` → WhatsApp enter backend URL + admin key, press **Check connection**, then **Send test**.
 The Meta access token lives only in `backend/.env`. Free-form messages work only within 24 hours of a patient's message; otherwise use Meta-approved templates. Before real use, protect `/admin` with a real login.
+
+## Opening the dashboard (hidden entry)
+There is no link to the dashboard and typing `/admin` in the address bar just shows the home page. Staff open it by clicking the **©** at the bottom of the website. This hides it from casual visitors but is NOT security: before using real patient data, add a server-side login.
+
+
+## PostgreSQL database (real data)
+Without a backend the site runs in **demo mode** (everything stays in the browser). With `VITE_API_URL` set, all data lives in **PostgreSQL**:
+patients and Patient IDs, appointments, doctors and timings, clinic details, automations, activity log and WhatsApp messages.
+
+1. Start PostgreSQL: `cd backend && docker compose up -d` (or use Neon / Supabase / Render Postgres and copy its URL).
+2. `cp .env.example .env` in `backend/`: set `DATABASE_URL`, a long random `ADMIN_API_KEY`, and `ALLOWED_ORIGINS` (your website address).
+3. `pip install -r requirements.txt && uvicorn main:app --port 8000`. Tables are created and the 5 sample doctors are added automatically (`schema.sql`).
+4. In the website folder: `cp .env.example .env` (set `VITE_API_URL=http://localhost:8000`), then `npm run dev`.
+5. Open the dashboard with the © in the footer and type the admin key once (kept for that browser tab only).
+
+What the database does: the website loads doctors/timings/clinic details from it, new bookings are checked on the server (valid doctor, working day and slot), and a unique index makes **double-booking impossible**. Cancelled/completed/rejected bookings free the slot. Doctors, photos, timings, clinic details, statuses and automations edited in the dashboard are saved for everyone.
+
+Security notes: the dashboard has no login (by request); the **admin key** is what protects the data, so keep it secret and use HTTPS. Anyone who knows the key can read patient data. Add real staff login before storing real patient information, and back up the database.

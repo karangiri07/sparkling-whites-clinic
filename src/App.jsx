@@ -6,9 +6,10 @@ import {
 } from 'lucide-react';
 import Logo from './Logo.jsx';
 import Treatments from './Treatments.jsx';
-import { isAdminPath, isDentistsPath, navigate, focusCard } from './route.js';
+import { isAdminPath, isDentistsPath, navigate, focusCard, hideTypedAdmin, openAdmin } from './route.js';
 import { DoctorsSection, useDoctors } from './Dentists.jsx';
 import heroImg from './assets/hero-clinic.webp';
+import { apiOn, fetchTaken, createPatient, lookupPatient, createAppointment, sendDoctorRequest } from './api.js';
 import { getDoctors, slotsFor, worksOn, timingText, applyClinicOverrides } from './clinicStore.js';
 applyClinicOverrides();
 import { clinic, heroPhoto, nav, treatments, trust, aboutPoints, dentists, steps, reasons } from './data.js';
@@ -287,6 +288,7 @@ function About() {
         <ul className="about__grid">
           {aboutPoints.map((p) => (
             <li key={p.title}>
+              <div className="about__photo"><img src={p.photo} alt="" loading="lazy" decoding="async" /></div>
               <span className="icon-tile"><Icon name={p.icon} size={24} /></span>
               <h3>{p.title}</h3>
               <p>{p.text}</p>
@@ -348,39 +350,57 @@ function AppointmentFlow({ open, onClose, reason, doctorId }) {
   const BOOKING_SLOTS = slotsFor(selectedDoctor);
   const dayOff = !!form.date && !worksOn(selectedDoctor, form.date);
   const doctors = DEMO_DOCTORS.filter((d) => form.specialty === 'All specialities' || d.specialty === form.specialty);
-  const taken = readStore(APPOINTMENTS_KEY).filter((a) => a.date === form.date && a.doctorId === selectedDoctor.id && ['new', 'pending', 'confirmed'].includes(a.status)).map((a) => a.time);
+  const [serverTaken, setServerTaken] = useState([]);
+  useEffect(() => {
+    if (!open || !apiOn() || !form.date || !selectedDoctor.id) { setServerTaken([]); return; }
+    let live = true;
+    fetchTaken(selectedDoctor.id, form.date).then((r) => live && setServerTaken(r.taken)).catch(() => live && setServerTaken([]));
+    return () => { live = false; };
+  }, [open, form.date, selectedDoctor.id]);
+  const taken = apiOn() ? serverTaken : readStore(APPOINTMENTS_KEY).filter((a) => a.date === form.date && a.doctorId === selectedDoctor.id && ['new', 'pending', 'confirmed'].includes(a.status)).map((a) => a.time);
   const update = (key, value) => setForm((f) => ({ ...f, [key]: value }));
   useEffect(() => { if (open) { setStep('welcome'); setLookupError(''); setRoleMessage(''); setForm((f) => { const pick = doctorId && getDoctors().find((x) => x.id === doctorId && x.active !== false); return { ...f, treatment: reason || 'Check-up / consultation', ...(pick ? { doctorId: pick.id, specialty: pick.specialty } : {}), time: '' }; }); } }, [open, reason, doctorId]);
   useEffect(() => { if (!open) return; const old = document.body.style.overflow; document.body.style.overflow = 'hidden'; const key = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', key); return () => { document.body.style.overflow = old; window.removeEventListener('keydown', key); }; }, [open, onClose]);
   if (!open) return null;
 
-  const lookup = (e) => {
+  const lookup = async (e) => {
     e.preventDefault();
-    const found = readStore(PATIENTS_KEY).find((p) => p.id.toLowerCase() === patientId.trim().toLowerCase());
+    let found;
+    if (apiOn()) {
+      try { found = await lookupPatient(patientId.trim()); } catch (err) { if (err.status !== 404) { setLookupError(err.message); return; } }
+    } else found = readStore(PATIENTS_KEY).find((p) => p.id.toLowerCase() === patientId.trim().toLowerCase());
     if (!found) { setLookupError('We could not find this Patient ID. Check the ID or register as a new patient.'); return; }
     setPatient(found); setForm((f) => ({ ...f, name: found.name, phone: found.phone, email: found.email || '', dob: found.dob || '', gender: found.gender || '', address: found.address || '' })); setLookupError(''); setStep('booking');
   };
-  const register = (e) => {
+  const register = async (e) => {
     e.preventDefault();
-    if (role === 'Doctor') { const request = { id: `DR-${Date.now().toString(36).toUpperCase()}`, name: form.name.trim(), phone: form.phone.replace(/\D/g, '').slice(-10), email: form.email, specialty: form.specialty, qualification: form.gender, status: 'pending', createdAt: Date.now() }; saveStore('sw-doctor-requests-v1', [...readStore('sw-doctor-requests-v1'), request]); setRoleMessage('Your doctor profile request has been saved in this demo. The clinic admin must verify your qualifications and details before your profile is activated.'); setStep('doctor-request'); return; }
+    if (role === 'Doctor') { const request = { id: `DR-${Date.now().toString(36).toUpperCase()}`, name: form.name.trim(), phone: form.phone.replace(/\D/g, '').slice(-10), email: form.email, specialty: form.specialty, qualification: form.gender, status: 'pending', createdAt: Date.now() }; if (apiOn()) { try { await sendDoctorRequest({ name: request.name, phone: request.phone, email: request.email, specialty: request.specialty, qualification: request.qualification }); } catch (err) { setLookupError(err.message); return; } } else saveStore('sw-doctor-requests-v1', [...readStore('sw-doctor-requests-v1'), request]); setRoleMessage('Your doctor profile request has been received. The clinic admin must verify your qualifications and details before your profile is activated.'); setStep('doctor-request'); return; }
     const phone = form.phone.replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(phone)) { setLookupError('Enter a valid 10-digit Indian mobile number.'); return; }
     const id = makePatientId();
-    const next = { id, name: role === 'Client / Guardian' ? form.patientName.trim() : form.name.trim(), guardianName: role === 'Client / Guardian' ? form.name.trim() : '', phone, email: form.email, dob: form.dob, gender: form.gender, address: form.address, role, createdAt: Date.now() };
+    let next = { id, name: role === 'Client / Guardian' ? form.patientName.trim() : form.name.trim(), guardianName: role === 'Client / Guardian' ? form.name.trim() : '', phone, email: form.email, dob: form.dob, gender: form.gender, address: form.address, role, createdAt: Date.now() };
     if (!next.name) { setLookupError('Enter the patient name.'); return; }
-    saveStore(PATIENTS_KEY, [...readStore(PATIENTS_KEY), next]);
-    setPatient(next); setCreatedId(id); setForm((f) => ({ ...f, phone, name: next.name })); setStep('booking');
+    if (apiOn()) {
+      try { next = { ...next, ...(await createPatient({ name: next.name, guardianName: next.guardianName, phone, email: form.email, dob: form.dob, gender: form.gender, address: form.address, role })) }; }
+      catch (err) { setLookupError(err.message); return; }
+    } else saveStore(PATIENTS_KEY, [...readStore(PATIENTS_KEY), next]);
+    setPatient(next); setCreatedId(next.id); setForm((f) => ({ ...f, phone, name: next.name })); setStep('booking');
   };
-  const submitBooking = (e) => {
+  const submitBooking = async (e) => {
     e.preventDefault();
     if (!patient && !form.name.trim()) return;
     if (dayOff) { setLookupError('The selected dentist is not available on this day.'); return; }
     if (!form.date || !form.time) { setLookupError('Please choose an available date and time.'); return; }
-    const latest = readStore(APPOINTMENTS_KEY);
+    const latest = apiOn() ? [] : readStore(APPOINTMENTS_KEY);
     if (latest.some((a) => a.date === form.date && a.time === form.time && a.doctorId === selectedDoctor.id && ['new', 'pending', 'confirmed'].includes(a.status))) { setLookupError('This slot was just taken. Please choose another time.'); return; }
     const record = { id: `APT-${Date.now().toString(36).toUpperCase()}`, patientId: patient?.id || createdId, name: form.name, phone: form.phone, email: form.email, role, doctorId: selectedDoctor.id, doctor: selectedDoctor.name, specialty: selectedDoctor.specialty, reason: form.treatment, date: form.date, time: form.time, message: form.notes, status: 'new', receivedAt: Date.now(), source: 'Website' };
-    saveStore(APPOINTMENTS_KEY, [...latest, record]);
-    setConfirmation(record); setStep('complete'); setLookupError('');
+    let saved = record;
+    if (apiOn()) {
+      try {
+        saved = { ...record, ...(await createAppointment({ patientId: record.patientId || null, name: record.name, phone: record.phone, email: record.email, role, doctorId: record.doctorId, reason: record.reason, date: record.date, time: record.time, message: record.message })) };
+      } catch (err) { setLookupError(err.message); if (err.status === 409) fetchTaken(record.doctorId, record.date).then((r) => setServerTaken(r.taken)).catch(() => {}); return; }
+    } else saveStore(APPOINTMENTS_KEY, [...latest, record]);
+    setConfirmation(saved); setStep('complete'); setLookupError('');
   };
   const closeAndReset = () => { onClose(); setTimeout(() => { setStep('welcome'); setPatient(null); setCreatedId(''); setPatientId(''); setConfirmation(null); }, 200); };
 
@@ -466,7 +486,7 @@ function Footer({ onEnquire, page = 'home' }) {
           </div>
         </div>
         <div className="footer__bottom">
-          <span>© {new Date().getFullYear()} {clinic.name}. All rights reserved.</span>
+          <span><button type="button" className="footer__staff" onClick={openAdmin} aria-label="Staff">©</button> {new Date().getFullYear()} {clinic.name}. All rights reserved.</span>
           <span>Website information does not replace a dental consultation.</span>
         </div>
       </div>
@@ -506,9 +526,10 @@ function Site({ page = 'home' }) {
    so it adds nothing to the public site's download size. */
 const Admin = lazy(() => import('./Admin.jsx'));
 
-// old links like /#/admin are tidied to /admin
+// a typed /admin or an old /#/admin link is sent to the home page
 const tidyOldAdminLink = () => {
-  if (window.location.hash.startsWith('#/admin')) window.history.replaceState({}, '', '/admin');
+  if (window.location.hash.startsWith('#/admin')) window.history.replaceState({}, '', '/');
+  hideTypedAdmin();
 };
 
 export default function App() {

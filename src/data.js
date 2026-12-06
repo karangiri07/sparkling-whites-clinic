@@ -1,3 +1,7 @@
+import aboutSpec from './assets/about/specialities.webp';
+import aboutExplain from './assets/about/explanations.webp';
+import aboutEquip from './assets/about/equipment.webp';
+import aboutFamily from './assets/about/family.webp';
 import imgImplants from './assets/treatments/implants.webp';
 import imgRootCanal from './assets/treatments/root-canal.webp';
 import imgWhitening from './assets/treatments/whitening.webp';
@@ -67,10 +71,10 @@ export const trust = [
 ];
 
 export const aboutPoints = [
-  { icon: 'steth', title: 'Many specialities, one clinic', text: 'Implants, root canals, braces and children’s care under one roof, so you do not need to travel between clinics.' },
-  { icon: 'hand', title: 'Clear, unhurried explanations', text: 'Your dentist explains the problem and your options before any treatment begins.' },
-  { icon: 'micro', title: 'Modern equipment', text: 'Digital X-rays and up-to-date tools help your dentist plan precise, comfortable treatment.' },
-  { icon: 'users', title: 'Care for the whole family', text: 'From a child’s first visit to grandparents’ dentures, everyone is welcome.' },
+  { icon: 'steth', photo: aboutSpec, title: 'Many specialities, one clinic', text: 'Implants, root canals, braces and children’s care under one roof, so you do not need to travel between clinics.' },
+  { icon: 'hand', photo: aboutExplain, title: 'Clear, unhurried explanations', text: 'Your dentist explains the problem and your options before any treatment begins.' },
+  { icon: 'micro', photo: aboutEquip, title: 'Modern equipment', text: 'Digital X-rays and up-to-date tools help your dentist plan precise, comfortable treatment.' },
+  { icon: 'users', photo: aboutFamily, title: 'Care for the whole family', text: 'From a child’s first visit to grandparents’ dentures, everyone is welcome.' },
 ];
 
 // Add real dentists here once the clinic approves their details.
