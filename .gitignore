@@ -1,17 +1,10 @@
-# Dependencies
 node_modules/
-
-# Build output
 dist/
-dist-ssr/
-
-# Environment variables
 .env
 .env.*
 !.env.example
-
-# Logs and editor files
-*.log
-*.local
+backend/.env
+__pycache__/
+*.pyc
+*.db
 .DS_Store
-Thumbs.db
