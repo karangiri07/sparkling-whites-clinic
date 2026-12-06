@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Inbox, Zap, Activity, ArrowLeft, Search, Phone, MessageCircle, Clock, CalendarDays, Info,
-  Bell, Send, RotateCcw, ChevronDown, UserRound,
+  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2,
 } from 'lucide-react';
 import { clinic } from './data.js';
 import {
   STATUSES, AUTOMATIONS, seedRequests, seedLog, fillTemplate, timeAgo,
 } from './adminData.js';
 import Logo from './Logo.jsx';
+import { getWaConfig, getAdminKey, waSend } from './waApi.js';
+import { Doctors, ClinicSettings, WhatsAppDash } from './AdminExtra.jsx';
 import { navigate } from './route.js';
 import './admin.css';
 
@@ -275,6 +277,15 @@ export default function Admin() {
       const rows = JSON.parse(localStorage.getItem('sw-appointments-v2') || '[]');
       localStorage.setItem('sw-appointments-v2', JSON.stringify(rows.map((item) => item.id === r.id ? { ...item, status } : item)));
     } catch { /* demo storage unavailable */ }
+    // When WhatsApp is connected and "Booking approval notifications" is on, tell the patient.
+    const auto = autos.find((a) => a.id === 'approval-alerts');
+    if (auto?.enabled && getWaConfig().backendUrl && getAdminKey() && ['confirmed', 'rejected', 'cancelled'].includes(status) && r.phone) {
+      const text = `${fillTemplate(auto.template, r, clinic.name)} Status: ${statusLabel(status)}.`;
+      const to = `91${String(r.phone).replace(/\D/g, '').slice(-10)}`;
+      waSend(to, text)
+        .then(() => setSaved((s) => ({ ...s, log: [{ id: `w${Date.now()}`, type: 'auto', text: `WhatsApp sent to ${r.name}: ${statusLabel(status)}`, at: Date.now() }, ...s.log].slice(0, 40) })))
+        .catch((e) => setSaved((s) => ({ ...s, log: [{ id: `w${Date.now()}`, type: 'alert', text: `WhatsApp to ${r.name} failed: ${e.message}`, at: Date.now() }, ...s.log].slice(0, 40) })));
+    }
     setSaved((s) => ({
       ...s,
       status: { ...s.status, [r.id]: status },
@@ -291,9 +302,13 @@ export default function Admin() {
 
   const tabs = [
     { id: 'requests', label: 'Requests', icon: Inbox, badge: waiting },
+    { id: 'doctors', label: 'Doctors', icon: Stethoscope },
+    { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
     { id: 'automations', label: 'Automations', icon: Zap },
     { id: 'activity', label: 'Activity', icon: Activity },
+    { id: 'clinic', label: 'Clinic', icon: Settings2 },
   ];
+  const logStaff = (text) => setSaved((s) => ({ ...s, log: [addLog(text), ...s.log].slice(0, 40) }));
 
   return (
     <div className="adm">
@@ -327,6 +342,9 @@ export default function Admin() {
           {tab === 'requests' && <Stats requests={requests} log={log} />}
 
           {tab === 'requests' && <Requests requests={requests} setStatus={setStatus} ackTemplate={ackTemplate} />}
+          {tab === 'doctors' && <Doctors onLog={logStaff} />}
+          {tab === 'whatsapp' && <WhatsAppDash autos={autos} log={log} />}
+          {tab === 'clinic' && <ClinicSettings onLog={logStaff} />}
           {tab === 'automations' && (
             <Automations autos={autos}
               onToggle={(a) => patchAuto(a, { enabled: !a.enabled }, `Automation “${a.title}” turned ${a.enabled ? 'off' : 'on'}`)}

@@ -6,7 +6,11 @@ import {
 } from 'lucide-react';
 import Logo from './Logo.jsx';
 import Treatments from './Treatments.jsx';
-import { isAdminPath } from './route.js';
+import { isAdminPath, isDentistsPath, navigate, focusCard } from './route.js';
+import { DoctorsSection, useDoctors } from './Dentists.jsx';
+import heroImg from './assets/hero-clinic.webp';
+import { getDoctors, slotsFor, worksOn, timingText, applyClinicOverrides } from './clinicStore.js';
+applyClinicOverrides();
 import { clinic, heroPhoto, nav, treatments, trust, aboutPoints, dentists, steps, reasons } from './data.js';
 
 /* ───────── icons ───────── */
@@ -73,15 +77,18 @@ function TopBar() {
   );
 }
 
-const sectionIds = ['home', 'about', 'treatments', 'team', 'patient-info', 'book', 'contact'];
+const sectionIds = ['home', 'about', 'treatments', 'dentists', 'patient-info', 'book', 'contact'];
 
-function Header({ onEnquire }) {
+function Header({ onEnquire, page = 'home' }) {
   const [open, setOpen] = useState(false);
-  const [drop, setDrop] = useState(false);
-  const active = useScrollSpy(sectionIds);
-  const dropRef = useRef(null);
+  const [drop, setDrop] = useState(null);
+  const spy = useScrollSpy(sectionIds);
+  const active = page === 'dentists' ? 'dentists' : spy;
+  const doctors = useDoctors();
+  const href = (h) => (page === 'home' || !h.startsWith('#') ? h : `/${h}`);
+  const go = (e, path) => { e.preventDefault(); closeAll(); navigate(path); };
 
-  const closeAll = () => { setOpen(false); setDrop(false); };
+  const closeAll = () => { setOpen(false); setDrop(null); };
 
   useEffect(() => {
     document.body.classList.toggle('no-scroll', open);
@@ -90,7 +97,7 @@ function Header({ onEnquire }) {
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && closeAll();
-    const onClick = (e) => dropRef.current && !dropRef.current.contains(e.target) && setDrop(false);
+    const onClick = (e) => !e.target.closest?.('.nav__drop-wrap') && setDrop(null);
     const onResize = () => window.innerWidth >= 1024 && setOpen(false);
     document.addEventListener('keydown', onKey);
     document.addEventListener('click', onClick);
@@ -105,7 +112,7 @@ function Header({ onEnquire }) {
   return (
     <header className="header">
       <div className="container header__inner">
-        <Logo />
+        <Logo href="/" onClick={(e) => { if (page !== 'home') go(e, '/'); }} />
         <button className="menu-btn" aria-expanded={open} aria-controls="primary-nav"
           aria-label={open ? 'Close menu' : 'Open menu'} onClick={() => setOpen(!open)}>
           {open ? <X size={26} /> : <Menu size={26} />}
@@ -113,28 +120,48 @@ function Header({ onEnquire }) {
 
         <nav id="primary-nav" className={`nav${open ? ' is-open' : ''}`} aria-label="Main">
           {nav.map((item) =>
-            item.dropdown ? (
-              <div className="nav__drop-wrap" key={item.id} ref={dropRef}>
+            item.dropdown === true ? (
+              <div className="nav__drop-wrap" key={item.id}>
                 <button type="button" className={`nav__link nav__drop-btn${active === item.id ? ' is-active' : ''}`}
-                  aria-expanded={drop} aria-haspopup="true" onClick={() => setDrop(!drop)}>
+                  aria-expanded={drop === 'treat'} aria-haspopup="true" onClick={() => setDrop(drop === 'treat' ? null : 'treat')}>
                   {item.label} <ChevronDown size={16} className="chev" aria-hidden="true" />
                 </button>
-                <div className={`drop${drop ? ' is-open' : ''}`}>
+                <div className={`drop${drop === 'treat' ? ' is-open' : ''}`}>
                   <ul className="drop__list">
                     {treatments.map((t) => (
                       <li key={t.title}>
-                        <a href="#treatments" onClick={closeAll}>
+                        <a href={href('#treatments')} onClick={closeAll}>
                           <span className="drop__icon"><Icon name={t.icon} size={20} /></span>
                           {t.title}
                         </a>
                       </li>
                     ))}
                   </ul>
-                  <a className="drop__all" href="#treatments" onClick={closeAll}>See all treatments <ArrowRight size={16} /></a>
+                  <a className="drop__all" href={href('#treatments')} onClick={closeAll}>See all treatments <ArrowRight size={16} /></a>
+                </div>
+              </div>
+            ) : item.dropdown === 'dentists' ? (
+              <div className="nav__drop-wrap" key={item.id}>
+                <button type="button" className={`nav__link nav__drop-btn${active === item.id ? ' is-active' : ''}`}
+                  aria-expanded={drop === 'dent'} aria-haspopup="true" onClick={() => setDrop(drop === 'dent' ? null : 'dent')}>
+                  {item.label} <ChevronDown size={16} className="chev" aria-hidden="true" />
+                </button>
+                <div className={`drop drop--narrow${drop === 'dent' ? ' is-open' : ''}`}>
+                  <ul className="drop__list drop__list--one">
+                    {doctors.map((d) => (
+                      <li key={d.id}>
+                        <a href={`/dentists#${d.id}`} onClick={(e) => go(e, `/dentists#${d.id}`)}>
+                          <span className="drop__icon drop__icon--txt">{d.name.replace(/^dr\.?\s*/i, '').split(/\s+/).map((p) => p[0]).slice(0, 2).join('')}</span>
+                          <span className="drop__name">{d.name}<small>{d.specialty}</small></span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                  <a className="drop__all" href="/dentists" onClick={(e) => go(e, '/dentists')}>View all dentists <ArrowRight size={16} /></a>
                 </div>
               </div>
             ) : (
-              <a key={item.id} href={item.href} className={`nav__link${active === item.id ? ' is-active' : ''}`}
+              <a key={item.id} href={href(item.href)} className={`nav__link${active === item.id ? ' is-active' : ''}`}
                 aria-current={active === item.id ? 'true' : undefined} onClick={closeAll}>
                 {item.label}
               </a>
@@ -179,9 +206,8 @@ function HeroVisual({ onEnquire }) {
           <path d="M120 150l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#fff" />
         </svg>
         {photoOk && (
-          <img className="arch__photo" src={heroPhoto} alt="Treatment room at a modern dental clinic"
-            srcSet={`${heroPhoto.replace('w=1000', 'w=640')} 640w, ${heroPhoto} 1000w`}
-            sizes="(max-width: 720px) 100vw, 560px" width="1000" height="750"
+          <img className="arch__photo" src={heroImg} alt="Treatment room at a modern dental clinic"
+            sizes="(max-width: 720px) 100vw, 640px" width="1340" height="830"
             loading="eager" fetchPriority="high" onError={() => setPhotoOk(false)} />
         )}
       </div>
@@ -206,16 +232,16 @@ function Hero({ onEnquire }) {
         <div className="hero__copy">
           <p className="pill"><ToothIcon size={16} strokeWidth={2} /> Multispeciality dental care in Virar West</p>
           <h1 id="hero-title">
-            Confident smiles start with <span className="hl">expert dental care.</span>
+            Confident Smiles Start with <span className="teal">Expert</span> <span className="hl">Dental Care.</span>
           </h1>
           <p className="hero__lead">
             Dental and implant services for individuals and families in Virar West. Modern care, advanced technology and a comfortable experience.
           </p>
           <div className="hero__actions">
             <a className="btn btn--primary btn--lg" href="#book" onClick={() => onEnquire()}>
-              <CalendarCheck size={20} aria-hidden="true" /> Book an appointment
+              <CalendarCheck size={20} aria-hidden="true" /> Book an Appointment <ArrowRight size={18} aria-hidden="true" />
             </a>
-            <a className="btn btn--ghost btn--lg" href="#treatments">Explore treatments</a>
+            <a className="btn btn--ghost btn--lg" href="#treatments">Explore Treatments <ArrowRight size={18} aria-hidden="true" /></a>
           </div>
           <ul className="trust" aria-label="Why patients choose us">
             {trust.map((t) => (
@@ -272,41 +298,6 @@ function About() {
   );
 }
 
-function Team() {
-  return (
-    <section className="section section--mist" id="team" aria-labelledby="team-title">
-      <div className="container">
-        <SectionHead title={<span id="team-title">Meet your dentists</span>}>
-          The clinicians who plan and carry out your care.
-        </SectionHead>
-        {dentists.length ? (
-          <ul className="team">
-            {dentists.map((d) => (
-              <li className="person" key={d.name}>
-                <div className="person__photo">
-                  {d.photo ? <img src={d.photo} alt={d.name} loading="lazy" /> : <UserRound size={48} aria-hidden="true" />}
-                </div>
-                <h3>{d.name}</h3>
-                <p className="person__role">{d.role}</p>
-                <p className="person__qual">{d.qualification}</p>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="team-empty">
-            <span className="icon-tile icon-tile--lg"><Users size={30} aria-hidden="true" /></span>
-            <div>
-              <h3>Dentist profiles are on the way</h3>
-              <p>Each profile will show the dentist’s photo, qualifications and speciality once the clinic approves them.</p>
-            </div>
-            <a className="btn btn--ghost" href="#contact">Ask the clinic</a>
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
 function PatientInfo({ onEnquire }) {
   return (
     <section className="section" id="patient-info" aria-labelledby="visit-title">
@@ -336,35 +327,30 @@ function PatientInfo({ onEnquire }) {
 
 const PATIENTS_KEY = 'sw-patients-v2';
 const APPOINTMENTS_KEY = 'sw-appointments-v2';
-const DEMO_DOCTORS = [
-  { id: 'dr-1', name: 'Dr. A. Sharma', specialty: 'General Dentistry', qualification: 'BDS', experience: 'General consultations' },
-  { id: 'dr-2', name: 'Dr. R. Mehta', specialty: 'Root Canal Specialist', qualification: 'BDS, MDS (Endodontics)', experience: 'Root canal and tooth-saving care' },
-  { id: 'dr-3', name: 'Dr. P. Shah', specialty: 'Orthodontics', qualification: 'BDS, MDS (Orthodontics)', experience: 'Braces and clear aligners' },
-  { id: 'dr-4', name: 'Dr. S. Patel', specialty: 'Implantology', qualification: 'BDS, MDS', experience: 'Implants and restorative care' },
-  { id: 'dr-5', name: 'Dr. N. Joshi', specialty: 'Pediatric Dentistry', qualification: 'BDS, MDS (Pedodontics)', experience: 'Children’s dental care' },
-];
-const BOOKING_SLOTS = ['10:00 AM', '10:30 AM', '11:00 AM', '11:30 AM', '12:00 PM', '12:30 PM', '02:00 PM', '02:30 PM', '03:00 PM', '03:30 PM', '04:00 PM', '04:30 PM', '05:00 PM', '05:30 PM', '06:00 PM', '06:30 PM', '07:00 PM'];
 const readStore = (key) => { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; } };
 const saveStore = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ } };
 const makePatientId = () => `SWP-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 
-function AppointmentFlow({ open, onClose, reason }) {
+function AppointmentFlow({ open, onClose, reason, doctorId }) {
   const [step, setStep] = useState('welcome');
   const [role, setRole] = useState('Patient');
   const [patientId, setPatientId] = useState('');
   const [patient, setPatient] = useState(null);
   const [lookupError, setLookupError] = useState('');
-  const [form, setForm] = useState({ name: '', phone: '', email: '', dob: '', gender: '', address: '', patientName: '', specialty: 'General Dentistry', doctorId: 'dr-1', treatment: reason || 'Check-up / consultation', date: '', time: '', notes: '' });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', dob: '', gender: '', address: '', patientName: '', specialty: (getDoctors().find((d) => d.active !== false) || {}).specialty || 'All specialities', doctorId: (getDoctors().find((d) => d.active !== false) || {}).id || '', treatment: reason || 'Check-up / consultation', date: '', time: '', notes: '' });
   const [createdId, setCreatedId] = useState('');
   const [confirmation, setConfirmation] = useState(null);
   const [roleMessage, setRoleMessage] = useState('');
   const today = new Date();
   const minDate = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const selectedDoctor = DEMO_DOCTORS.find((d) => d.id === form.doctorId) || DEMO_DOCTORS[0];
+  const DEMO_DOCTORS = getDoctors().filter((d) => d.active !== false);
+  const selectedDoctor = DEMO_DOCTORS.find((d) => d.id === form.doctorId) || DEMO_DOCTORS[0] || { id: '', name: 'No doctor available', specialty: '', qualification: '', experience: '', days: [], start: '10:00', end: '10:00' };
+  const BOOKING_SLOTS = slotsFor(selectedDoctor);
+  const dayOff = !!form.date && !worksOn(selectedDoctor, form.date);
   const doctors = DEMO_DOCTORS.filter((d) => form.specialty === 'All specialities' || d.specialty === form.specialty);
-  const taken = readStore(APPOINTMENTS_KEY).filter((a) => a.date === form.date && a.doctorId === form.doctorId && ['new', 'pending', 'confirmed'].includes(a.status)).map((a) => a.time);
+  const taken = readStore(APPOINTMENTS_KEY).filter((a) => a.date === form.date && a.doctorId === selectedDoctor.id && ['new', 'pending', 'confirmed'].includes(a.status)).map((a) => a.time);
   const update = (key, value) => setForm((f) => ({ ...f, [key]: value }));
-  useEffect(() => { if (open) { setStep('welcome'); setLookupError(''); setRoleMessage(''); setForm((f) => ({ ...f, treatment: reason || 'Check-up / consultation' })); } }, [open, reason]);
+  useEffect(() => { if (open) { setStep('welcome'); setLookupError(''); setRoleMessage(''); setForm((f) => { const pick = doctorId && getDoctors().find((x) => x.id === doctorId && x.active !== false); return { ...f, treatment: reason || 'Check-up / consultation', ...(pick ? { doctorId: pick.id, specialty: pick.specialty } : {}), time: '' }; }); } }, [open, reason, doctorId]);
   useEffect(() => { if (!open) return; const old = document.body.style.overflow; document.body.style.overflow = 'hidden'; const key = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', key); return () => { document.body.style.overflow = old; window.removeEventListener('keydown', key); }; }, [open, onClose]);
   if (!open) return null;
 
@@ -388,10 +374,11 @@ function AppointmentFlow({ open, onClose, reason }) {
   const submitBooking = (e) => {
     e.preventDefault();
     if (!patient && !form.name.trim()) return;
+    if (dayOff) { setLookupError('The selected dentist is not available on this day.'); return; }
     if (!form.date || !form.time) { setLookupError('Please choose an available date and time.'); return; }
     const latest = readStore(APPOINTMENTS_KEY);
-    if (latest.some((a) => a.date === form.date && a.time === form.time && a.doctorId === form.doctorId && ['new', 'pending', 'confirmed'].includes(a.status))) { setLookupError('This slot was just taken. Please choose another time.'); return; }
-    const record = { id: `APT-${Date.now().toString(36).toUpperCase()}`, patientId: patient?.id || createdId, name: form.name, phone: form.phone, email: form.email, role, doctorId: form.doctorId, doctor: selectedDoctor.name, specialty: selectedDoctor.specialty, reason: form.treatment, date: form.date, time: form.time, message: form.notes, status: 'new', receivedAt: Date.now(), source: 'Website' };
+    if (latest.some((a) => a.date === form.date && a.time === form.time && a.doctorId === selectedDoctor.id && ['new', 'pending', 'confirmed'].includes(a.status))) { setLookupError('This slot was just taken. Please choose another time.'); return; }
+    const record = { id: `APT-${Date.now().toString(36).toUpperCase()}`, patientId: patient?.id || createdId, name: form.name, phone: form.phone, email: form.email, role, doctorId: selectedDoctor.id, doctor: selectedDoctor.name, specialty: selectedDoctor.specialty, reason: form.treatment, date: form.date, time: form.time, message: form.notes, status: 'new', receivedAt: Date.now(), source: 'Website' };
     saveStore(APPOINTMENTS_KEY, [...latest, record]);
     setConfirmation(record); setStep('complete'); setLookupError('');
   };
@@ -411,7 +398,7 @@ function AppointmentFlow({ open, onClose, reason }) {
       </div>}
       {step === 'existing' && <div className="appt-content"><button className="appt-back" onClick={() => setStep('welcome')}>← Back</button><p className="appt-eyebrow">PATIENT LOGIN</p><h2 id="appt-title">Welcome back</h2><p className="appt-muted">Enter the unique Patient ID shared with you after registration.</p><form onSubmit={lookup} className="appt-form"><label>Patient ID<input value={patientId} onChange={(e) => setPatientId(e.target.value.toUpperCase())} placeholder="e.g. SWP-2026-ABCDE" required/></label>{lookupError && <p className="appt-error">{lookupError}</p>}<button className="btn btn--primary btn--block" type="submit">Find my profile <ArrowRight size={17}/></button></form><p className="appt-footnote">Can't find your ID? Register as a new patient or contact the clinic.</p></div>}
       {step === 'register' && <div className="appt-content appt-content--wide"><button className="appt-back" onClick={() => setStep('welcome')}>← Back</button><p className="appt-eyebrow">NEW REGISTRATION</p><h2 id="appt-title">Create your profile</h2><p className="appt-muted">Select who is registering and enter the required details.</p><div className="appt-role">{['Patient', 'Client / Guardian', 'Doctor'].map((r) => <button type="button" key={r} className={role === r ? 'is-selected' : ''} onClick={() => { setRole(r); setLookupError(''); }}>{r}</button>)}</div><form onSubmit={register} className="appt-form"><div className="appt-grid"><label>{role === 'Doctor' ? 'Doctor full name' : role === 'Client / Guardian' ? 'Parent / Guardian name' : 'Patient full name'}<input value={form.name} onChange={(e) => update('name', e.target.value)} required placeholder="Enter full name"/></label>{role === 'Client / Guardian' && <label>Patient full name<input value={form.patientName} onChange={(e) => update('patientName', e.target.value)} required placeholder="Person who will visit the clinic"/></label>}<label>Mobile number<input value={form.phone} onChange={(e) => update('phone', e.target.value)} required inputMode="numeric" placeholder="10-digit mobile number"/></label><label>Email address <small>(optional)</small><input type="email" value={form.email} onChange={(e) => update('email', e.target.value)} placeholder="name@example.com"/></label>{role !== 'Doctor' ? <><label>Date of birth<input type="date" value={form.dob} onChange={(e) => update('dob', e.target.value)}/></label><label>Gender <select value={form.gender} onChange={(e) => update('gender', e.target.value)}><option value="">Select</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select></label><label className="appt-span">Address<input value={form.address} onChange={(e) => update('address', e.target.value)} placeholder="Area, city"/></label></> : <><label>Speciality<input value={form.specialty} onChange={(e) => update('specialty', e.target.value)} placeholder="e.g. Orthodontics" required/></label><label>Qualification<input value={form.gender} onChange={(e) => update('gender', e.target.value)} placeholder="e.g. BDS, MDS" required/></label></>}</div>{lookupError && <p className="appt-error">{lookupError}</p>}<button className="btn btn--primary btn--block" type="submit">{role === 'Doctor' ? 'Submit doctor profile request' : 'Create Patient ID & continue'} <ArrowRight size={17}/></button></form></div>}
-      {step === 'booking' && <div className="appt-content appt-content--wide"><button className="appt-back" onClick={() => setStep(patient ? 'existing' : 'register')}>← Back</button><p className="appt-eyebrow">BOOK YOUR VISIT</p><h2 id="appt-title">Choose your appointment</h2>{createdId && <div className="appt-id"><CheckCircle2 size={18}/><span>Your Patient ID: <b>{createdId}</b> — save this for future bookings.</span></div>}{patient && <div className="appt-id"><UserRound size={18}/><span>Patient profile: <b>{patient.id}</b> · {patient.name}</span></div>}<form onSubmit={submitBooking} className="appt-form"><div className="appt-grid"><label>Patient name<input value={form.name} onChange={(e) => update('name', e.target.value)} required/></label><label>Mobile number<input value={form.phone} onChange={(e) => update('phone', e.target.value)} required inputMode="numeric"/></label><label className="appt-span">Treatment / reason<select value={form.treatment} onChange={(e) => update('treatment', e.target.value)}>{reasons.map((r) => <option key={r}>{r}</option>)}</select></label><label>Speciality<select value={form.specialty} onChange={(e) => { update('specialty', e.target.value); const first = DEMO_DOCTORS.find((d) => d.specialty === e.target.value); if (first) update('doctorId', first.id); }}>{['All specialities', ...new Set(DEMO_DOCTORS.map((d) => d.specialty))].map((x) => <option key={x}>{x}</option>)}</select></label><label>Choose dentist<select value={form.doctorId} onChange={(e) => update('doctorId', e.target.value)}>{doctors.map((d) => <option key={d.id} value={d.id}>{d.name} — {d.specialty}</option>)}</select></label></div><div className="appt-doctor"><div className="appt-doctor-avatar"><Stethoscope/></div><div><b>{selectedDoctor.name}</b><span>{selectedDoctor.qualification} · {selectedDoctor.specialty}</span><small>{selectedDoctor.experience}</small></div><span className="appt-demo-tag">Sample profile</span></div><div className="appt-date-time"><label>Choose date<input type="date" min={minDate} value={form.date} onChange={(e) => { update('date', e.target.value); update('time', ''); }} required/></label><div><b>Available time slots</b><div className="appt-slots">{BOOKING_SLOTS.map((slot) => <button type="button" key={slot} disabled={!form.date || taken.includes(slot)} className={form.time === slot ? 'is-selected' : ''} onClick={() => update('time', slot)}>{slot}</button>)}</div><small>{!form.date ? 'Select a date to view slots.' : 'Unavailable slots are disabled. Final availability is subject to clinic approval.'}</small></div></div><label>Additional note <small>(optional)</small><textarea rows="2" value={form.notes} onChange={(e) => update('notes', e.target.value)} placeholder="Anything the clinic team should know?"/></label>{lookupError && <p className="appt-error">{lookupError}</p>}<button className="btn btn--primary btn--block" type="submit">Request appointment <ArrowRight size={17}/></button><p className="appt-footnote">Your slot is requested, not confirmed, until the clinic admin accepts it.</p></form></div>}
+      {step === 'booking' && <div className="appt-content appt-content--wide"><button className="appt-back" onClick={() => setStep(patient ? 'existing' : 'register')}>← Back</button><p className="appt-eyebrow">BOOK YOUR VISIT</p><h2 id="appt-title">Choose your appointment</h2>{createdId && <div className="appt-id"><CheckCircle2 size={18}/><span>Your Patient ID: <b>{createdId}</b> — save this for future bookings.</span></div>}{patient && <div className="appt-id"><UserRound size={18}/><span>Patient profile: <b>{patient.id}</b> · {patient.name}</span></div>}<form onSubmit={submitBooking} className="appt-form"><div className="appt-grid"><label>Patient name<input value={form.name} onChange={(e) => update('name', e.target.value)} required/></label><label>Mobile number<input value={form.phone} onChange={(e) => update('phone', e.target.value)} required inputMode="numeric"/></label><label className="appt-span">Treatment / reason<select value={form.treatment} onChange={(e) => update('treatment', e.target.value)}>{reasons.map((r) => <option key={r}>{r}</option>)}</select></label><label>Speciality<select value={form.specialty} onChange={(e) => { update('specialty', e.target.value); const first = DEMO_DOCTORS.find((d) => d.specialty === e.target.value); if (first) update('doctorId', first.id); }}>{['All specialities', ...new Set(DEMO_DOCTORS.map((d) => d.specialty))].map((x) => <option key={x}>{x}</option>)}</select></label><label>Choose dentist<select value={selectedDoctor.id} onChange={(e) => update('doctorId', e.target.value)}>{doctors.map((d) => <option key={d.id} value={d.id}>{d.name} — {d.specialty}</option>)}</select></label></div><div className="appt-doctor"><div className="appt-doctor-avatar"><Stethoscope/></div><div><b>{selectedDoctor.name}</b><span>{selectedDoctor.qualification} · {selectedDoctor.specialty}</span><small>{selectedDoctor.experience}{selectedDoctor.days?.length ? ` · ${timingText(selectedDoctor)}` : ''}</small></div><span className="appt-demo-tag">Sample profile</span></div><div className="appt-date-time"><label>Choose date<input type="date" min={minDate} value={form.date} onChange={(e) => { update('date', e.target.value); update('time', ''); }} required/></label><div><b>Available time slots</b><div className="appt-slots">{BOOKING_SLOTS.map((slot) => <button type="button" key={slot} disabled={!form.date || dayOff || taken.includes(slot)} className={form.time === slot ? 'is-selected' : ''} onClick={() => update('time', slot)}>{slot}</button>)}</div><small>{!form.date ? 'Select a date to view slots.' : dayOff ? `${selectedDoctor.name} is not available on this day (${timingText(selectedDoctor)}). Please pick another date.` : 'Unavailable slots are disabled. Final availability is subject to clinic approval.'}</small></div></div><label>Additional note <small>(optional)</small><textarea rows="2" value={form.notes} onChange={(e) => update('notes', e.target.value)} placeholder="Anything the clinic team should know?"/></label>{lookupError && <p className="appt-error">{lookupError}</p>}<button className="btn btn--primary btn--block" type="submit">Request appointment <ArrowRight size={17}/></button><p className="appt-footnote">Your slot is requested, not confirmed, until the clinic admin accepts it.</p></form></div>}
       {step === 'complete' && <div className="appt-content appt-welcome"><div className="appt-success"><CheckCircle2 size={34}/></div><p className="appt-eyebrow">REQUEST RECEIVED</p><h2 id="appt-title">Thank you, {confirmation?.name?.split(' ')[0]}!</h2><p className="appt-muted">Your appointment request has been added. The clinic team will review it and confirm your slot.</p><div className="appt-summary"><span>Request ID <b>{confirmation?.id}</b></span><span>Patient ID <b>{confirmation?.patientId || 'Existing profile'}</b></span><span>Doctor <b>{confirmation?.doctor}</b></span><span>Date & time <b>{confirmation?.date} · {confirmation?.time}</b></span><span>Status <b>Pending admin approval</b></span></div><button className="btn btn--primary btn--block" onClick={closeAndReset}>Done</button></div>}
       {step === 'doctor-request' && <div className="appt-content appt-welcome"><div className="appt-success"><CheckCircle2 size={34}/></div><p className="appt-eyebrow">DOCTOR REGISTRATION</p><h2 id="appt-title">Request submitted</h2><p className="appt-muted">{roleMessage}</p><button className="btn btn--primary btn--block" onClick={closeAndReset}>Close</button></div>}
     </section>
@@ -448,7 +435,8 @@ function Contact() {
   );
 }
 
-function Footer({ onEnquire }) {
+function Footer({ onEnquire, page = 'home' }) {
+  const h = (x) => (page === 'home' ? x : `/${x}`);
   return (
     <footer className="footer">
       <div className="container">
@@ -459,10 +447,10 @@ function Footer({ onEnquire }) {
           </div>
           <nav aria-label="Explore">
             <h4>Explore</h4>
-            <a href="#about">About us</a>
-            <a href="#treatments">Treatments</a>
-            <a href="#team">Our dentists</a>
-            <a href="#patient-info">Patient info</a>
+            <a href={h('#about')}>About us</a>
+            <a href={h('#treatments')}>Treatments</a>
+            <a href="/dentists" onClick={(e) => { e.preventDefault(); navigate('/dentists'); }}>Our dentists</a>
+            <a href={h('#patient-info')}>Patient info</a>
           </nav>
           <nav aria-label="Patient support">
             <h4>Patient support</h4>
@@ -492,14 +480,25 @@ function MobileBar({ onBook }) {
 
 /* ───────── app ───────── */
 
-function Site() {
+function Site({ page = 'home' }) {
   const [reason, setReason] = useState(reasons[0]);
+  const [doctorId, setDoctorId] = useState('');
   const [bookingOpen, setBookingOpen] = useState(false);
-  const onEnquire = (title) => { if (title && reasons.includes(title)) setReason(title); setBookingOpen(true); };
+  const onEnquire = (title, doc) => { if (title && reasons.includes(title)) setReason(title); setDoctorId(doc || ''); setBookingOpen(true); };
+  useEffect(() => {
+    document.title = page === 'dentists' ? 'Our dentists | Sparkling Whites, Virar West' : 'Sparkling Whites | Dental Clinic in Global City, Virar West';
+    const h = window.location.hash.slice(1);
+    if (page === 'dentists' && h) setTimeout(() => focusCard(h), 120);
+  }, [page]);
   return <>
-    <a className="skip" href="#main">Skip to content</a><TopBar/><Header onEnquire={onEnquire}/>
-    <main id="main"><Hero onEnquire={onEnquire}/><About/><Treatments onEnquire={onEnquire}/><Team/><PatientInfo onEnquire={onEnquire}/><Contact/></main>
-    <Footer onEnquire={onEnquire}/><MobileBar onBook={() => onEnquire()}/><AppointmentFlow open={bookingOpen} onClose={() => setBookingOpen(false)} reason={reason}/>
+    <a className="skip" href="#main">Skip to content</a><TopBar/><Header onEnquire={onEnquire} page={page}/>
+    <main id="main">
+      {page === 'dentists'
+        ? <DoctorsSection onEnquire={onEnquire} page />
+        : <><Hero onEnquire={onEnquire}/><About/><Treatments onEnquire={onEnquire}/><DoctorsSection onEnquire={onEnquire}/><PatientInfo onEnquire={onEnquire}/><Contact/></>}
+      {page === 'dentists' && <Contact/>}
+    </main>
+    <Footer onEnquire={onEnquire} page={page}/><MobileBar onBook={() => onEnquire()}/><AppointmentFlow open={bookingOpen} onClose={() => setBookingOpen(false)} reason={reason} doctorId={doctorId}/>
   </>;
 }
 
@@ -513,18 +512,19 @@ const tidyOldAdminLink = () => {
 };
 
 export default function App() {
-  const [isAdmin, setIsAdmin] = useState(() => { tidyOldAdminLink(); return isAdminPath(); });
+  const read = () => { tidyOldAdminLink(); return isAdminPath() ? 'admin' : isDentistsPath() ? 'dentists' : 'home'; };
+  const [route, setRoute] = useState(read);
   useEffect(() => {
-    const onNav = () => { tidyOldAdminLink(); setIsAdmin(isAdminPath()); };
+    const onNav = () => setRoute(read());
     window.addEventListener('popstate', onNav);
     window.addEventListener('hashchange', onNav);
     return () => { window.removeEventListener('popstate', onNav); window.removeEventListener('hashchange', onNav); };
   }, []);
-  return isAdmin ? (
+  return route === 'admin' ? (
     <Suspense fallback={<p style={{ padding: 24 }}>Loading dashboard…</p>}>
       <Admin />
     </Suspense>
   ) : (
-    <Site />
+    <Site page={route} />
   );
 }

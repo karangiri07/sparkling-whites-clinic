@@ -109,3 +109,21 @@ The old inline appointment form has been removed. Header, hero, treatment and mo
 
 ## Treatments update
 Treatments section now uses swipe cards on phones. Photos live in `src/assets/treatments/` (bundled, with icon fallback). Appointment portal unchanged.
+
+## Admin panel additions
+- **Doctors:** add, edit, remove or hide doctors; set speciality, qualification, working days, start/end time, break and visit length. The booking form on the website only offers these doctors, days and slots.
+- **WhatsApp:** connection status, conversations with a chat view, WhatsApp automation counts and recent activity. Chats are sample data until WhatsApp Cloud API is connected.
+- **Clinic:** phone, WhatsApp number, opening hours and address shown on the site.
+All of this is saved in the browser only (demo). Move `src/clinicStore.js` to API calls to go live.
+
+## Our dentists page + hero (latest)
+- Hero matches the supplied design (photo in `src/assets/hero-clinic.webp`, cropped from it; replace with the clinic's own photo, same name).
+- **Our dentists** in the menu opens a dropdown with every doctor's name; each name and "View all dentists" go to the clean URL `/dentists` (swipe cards, 01/05 counter, "Book appointment" preselects that doctor).
+- Doctors, photos, specialities and timings are edited in `/admin` → Doctors. Hosting must rewrite every path to `index.html` (already in `vercel.json` and `public/_redirects`).
+
+## Connect Meta WhatsApp Cloud API
+1. `backend/` is a small FastAPI service: `cd backend && pip install -r requirements.txt && cp .env.example .env` (fill it) `&& uvicorn main:app --port 8000`.
+2. Deploy it (Render, Railway…) and set `VITE_API_URL` (or type the URL in `/admin` → WhatsApp).
+3. In Meta developers → WhatsApp → Configuration: Callback URL `https://YOUR-BACKEND/webhook/whatsapp` and the Verify token shown in the dashboard; subscribe to `messages`.
+4. In `/admin` → WhatsApp enter backend URL + admin key, press **Check connection**, then **Send test**.
+The Meta access token lives only in `backend/.env`. Free-form messages work only within 24 hours of a patient's message; otherwise use Meta-approved templates. Before real use, protect `/admin` with a real login.

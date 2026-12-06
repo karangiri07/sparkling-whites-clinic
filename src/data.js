@@ -43,7 +43,7 @@ export const nav = [
   { label: 'Home', href: '#home', id: 'home' },
   { label: 'About us', href: '#about', id: 'about' },
   { label: 'Treatments', href: '#treatments', id: 'treatments', dropdown: true },
-  { label: 'Our dentists', href: '#team', id: 'team' },
+  { label: 'Our dentists', href: '/dentists', id: 'dentists', dropdown: 'dentists' },
   { label: 'Patient info', href: '#patient-info', id: 'patient-info' },
   { label: 'Contact', href: '#contact', id: 'contact' },
 ];

@@ -763,3 +763,74 @@ a, button, summary { touch-action: manipulation; }
   .hero__actions { margin-top: clamp(14px, 2.6vh, 28px); }
   .hero__visual { max-width: min(560px, calc((100svh - 190px) * .74)); }
 }
+
+/* ════════════════════════════════════════════════════════════
+   Hero redesign (matches supplied design) + dentists
+   ════════════════════════════════════════════════════════════ */
+.hero { position: relative; }
+.hero::before {
+  content: ''; position: absolute; left: 36%; top: 6%; width: min(30vw, 340px); aspect-ratio: 1; opacity: .07; pointer-events: none;
+  background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b7d74' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M8 3.5C5.5 3.5 3.5 5.5 3.5 8.5c0 2 .9 3.4 1.5 5.4.6 2.2.9 6.6 2.6 6.6 1.7 0 1.5-4 2.9-4h3c1.4 0 1.2 4 2.9 4 1.7 0 2-4.4 2.6-6.6.6-2 1.5-3.4 1.5-5.4 0-3-2-5-4.5-5-1.3 0-2 .6-3.5.6S9.3 3.5 8 3.5z'/%3E%3C/svg%3E");
+}
+.hero .hl { position: relative; display: inline-block; white-space: nowrap; }
+.hero .hl::after {
+  content: ''; position: absolute; left: 2%; right: 4%; bottom: -.14em; height: .22em; pointer-events: none;
+  background: no-repeat center / 100% 100% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 14' preserveAspectRatio='none'%3E%3Cpath d='M4 9C60 2 120 11 180 6S260 3 296 7' fill='none' stroke='%230b7d74' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+.hero__actions .btn svg:last-child { margin-left: auto; }
+.hero .trust { gap: 0; }
+.hero .trust li + li { padding-left: 18px; margin-left: 18px; border-left: 1px solid #cfe4df; }
+
+/* photo window: soft blob instead of an arch */
+.hero .arch { border-radius: 38% 62% 30% 70% / 34% 40% 60% 66%; aspect-ratio: 1.3 / 1; }
+.hero .arch__photo { object-position: 45% 50%; }
+@media (min-width: 1024px) {
+  .hero__visual { max-width: min(660px, calc((100svh - 190px) * 1.05)); }
+}
+
+/* nav dropdown for dentists */
+.drop--narrow { min-width: 300px; }
+.drop__list--one { grid-template-columns: 1fr !important; }
+.drop__icon--txt { font-weight: 800; font-size: .8125rem; color: var(--teal); }
+.drop__name { display: grid; line-height: 1.25; }
+.drop__name small { color: var(--muted); font-size: .8125rem; font-weight: 500; }
+
+/* dentists carousel + page */
+.dsec { background: #fff; overflow: hidden; }
+.dsec__grid { display: grid; gap: 28px; align-items: center; }
+.dsec h1, .dsec h2 { font-size: clamp(2rem, 1.4rem + 2.6vw, 3.25rem); line-height: 1.08; letter-spacing: -.025em; max-width: 14ch; }
+.dsec h1 span, .dsec h2 span { color: var(--teal); }
+.dsec__copy { display: grid; gap: 16px; justify-items: start; }
+.dsec__copy > p { color: var(--muted); max-width: 44ch; }
+.dsec__avatars { display: flex; }
+.dsec__avatars i { display: grid; place-items: center; width: 40px; height: 40px; margin-left: -8px; border: 2px solid #fff; border-radius: 50%; background: var(--mist); color: var(--teal); font-style: normal; font-weight: 800; font-size: .8125rem; }
+.dsec__avatars i:first-child { margin-left: 0; }
+.dsec__avatars .more { background: var(--deep); color: #fff; }
+.dsec__nav { display: flex; align-items: center; gap: 14px; margin-top: 8px; font-weight: 700; color: var(--muted); }
+.dsec__nav button { display: grid; place-items: center; width: 46px; height: 46px; border: 1.5px solid var(--teal); border-radius: 50%; background: #fff; color: var(--teal); }
+.dsec__nav button:disabled { opacity: .35; border-color: #cfe4df; color: var(--muted); }
+.dsec__rail { display: flex; gap: 18px; margin: 0 calc(var(--gutter) * -1); padding: 6px var(--gutter) 14px; list-style: none; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.dsec__rail::-webkit-scrollbar { display: none; }
+.dcard { flex: 0 0 min(78vw, 290px); scroll-snap-align: start; display: grid; align-content: start; gap: 8px; padding: 14px 14px 16px; border-radius: 26px; background: linear-gradient(160deg, #0b8f86, #075a63); color: #fff; box-shadow: 0 18px 40px rgba(7, 59, 70, .18); scroll-margin-inline: var(--gutter); }
+.dcard__photo { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 4.6; overflow: hidden; border-radius: 18px; background: linear-gradient(150deg, #bfeee7, #e8faf7); }
+.dcard__photo img { width: 100%; height: 100%; object-fit: cover; }
+.dcard__ph { display: grid; place-items: center; color: #6fd0c3; }
+.dcard__ph b { position: absolute; bottom: 14px; font-size: 1.9rem; color: var(--deep); letter-spacing: .02em; }
+.dcard__tag { position: absolute; left: 10px; top: 10px; padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.92); color: var(--deep); font-size: .75rem; font-weight: 700; }
+.dcard h3 { margin-top: 6px; font-family: var(--font-body); font-size: 1.2rem; font-weight: 800; letter-spacing: -.01em; }
+.dcard__qual { font-size: .875rem; color: #bfeee7; font-weight: 600; }
+.dcard__text { font-size: .9375rem; color: #d9f3ef; }
+.dcard__btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; margin-top: 6px; border: 0; border-radius: 999px; background: #fff; color: var(--deep); font-weight: 800; }
+.dsec--page { padding-top: clamp(28px, 5vw, 64px); }
+@media (min-width: 1024px) {
+  .dsec__grid { grid-template-columns: minmax(300px, .8fr) minmax(0, 1.4fr); gap: 56px; }
+  .dsec__rail { margin-right: calc((100vw - 100%) / -2); padding-right: 24px; }
+  .dcard { flex-basis: 300px; }
+}
+
+.hero .teal, .hero .hl { color: var(--teal); }
+.hero h1 { max-width: 17ch; }
+.hero::before { left: auto; right: 44%; top: 10%; width: min(18vw, 210px); opacity: .06; }
+.hero .hero__card { left: 6%; right: auto; width: min(76%, 430px); bottom: 5%; }
+.dsec__rail { position: relative; }
+.dcard h3 { color: #fff; }
