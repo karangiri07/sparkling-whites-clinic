@@ -1,0 +1,341 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Inbox, Zap, Activity, ArrowLeft, Search, Phone, MessageCircle, Clock, CalendarDays, Info,
+  Bell, Send, RotateCcw, ChevronDown, UserRound,
+} from 'lucide-react';
+import { clinic } from './data.js';
+import {
+  STATUSES, AUTOMATIONS, seedRequests, seedLog, fillTemplate, timeAgo,
+} from './adminData.js';
+import Logo from './Logo.jsx';
+import { navigate } from './route.js';
+import './admin.css';
+
+const goHome = (e) => { e.preventDefault(); navigate('/'); };
+
+const STORE_KEY = 'sw-admin-demo-v1';
+
+/* Saves dashboard changes in this browser only (demo mode). */
+function usePersisted(initial) {
+  const [value, setValue] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORE_KEY);
+      return saved ? { ...initial, ...JSON.parse(saved) } : initial;
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(value)); } catch { /* storage blocked: fine */ }
+  }, [value]);
+  return [value, setValue];
+}
+
+const initials = (name) => name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+const prettyDate = (iso) =>
+  new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+const statusLabel = (id) => STATUSES.find((s) => s.id === id)?.label ?? id;
+
+/* ───────── stat tiles ───────── */
+
+function Stats({ requests, log }) {
+  const startOfDay = new Date().setHours(0, 0, 0, 0);
+  const today = requests.filter((r) => r.receivedAt >= startOfDay).length;
+  const waiting = requests.filter((r) => r.status === 'new').length;
+  const confirmed = requests.filter((r) => r.status === 'confirmed').length;
+  const autoToday = log.filter((l) => l.type !== 'staff' && l.at >= Date.now() - 24 * 3600 * 1000).length;
+  const tiles = [
+    { label: 'Waiting for a call', value: waiting, tone: 'warn', hint: 'Status: New' },
+    { label: 'Requests today', value: today, hint: 'Since midnight' },
+    { label: 'Confirmed visits', value: confirmed, tone: 'good', hint: 'Booked with patient' },
+    { label: 'Automatic messages', value: autoToday, hint: 'Last 24 hours' },
+  ];
+  return (
+    <ul className="stats" aria-label="Summary">
+      {tiles.map((t) => (
+        <li key={t.label} className={`stat${t.tone ? ` stat--${t.tone}` : ''}`}>
+          <b>{t.value}</b>
+          <span>{t.label}</span>
+          <small>{t.hint}</small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/* ───────── requests ───────── */
+
+function Requests({ requests, setStatus, ackTemplate }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+
+  const counts = useMemo(() => {
+    const c = { all: requests.length };
+    STATUSES.forEach((s) => { c[s.id] = requests.filter((r) => r.status === s.id).length; });
+    return c;
+  }, [requests]);
+
+  const shown = requests
+    .filter((r) => filter === 'all' || r.status === filter)
+    .filter((r) => {
+      const q = query.trim().toLowerCase();
+      return !q || `${r.name} ${r.phone} ${r.reason}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => b.receivedAt - a.receivedAt);
+
+  return (
+    <section aria-labelledby="req-title">
+      <h2 id="req-title" className="adm-h">Appointment requests</h2>
+
+      <div className="toolbar">
+        <label className="search">
+          <Search size={18} aria-hidden="true" />
+          <span className="sr">Search requests</span>
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search name, phone or treatment" />
+        </label>
+        <div className="chips" role="group" aria-label="Filter by status">
+          {[{ id: 'all', label: 'All' }, ...STATUSES].map((s) => (
+            <button key={s.id} type="button" className={`chip${filter === s.id ? ' is-on' : ''}`}
+              aria-pressed={filter === s.id} onClick={() => setFilter(s.id)}>
+              {s.label} <span>{counts[s.id]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {shown.length === 0 ? (
+        <div className="empty">
+          <UserRound size={28} aria-hidden="true" />
+          <p><b>No requests match.</b> Clear the search or pick another status.</p>
+          <button className="btn btn--ghost" onClick={() => { setQuery(''); setFilter('all'); }}>Show all requests</button>
+        </div>
+      ) : (
+        <ul className="reqs">
+          {shown.map((r) => {
+            const wa = `https://wa.me/91${r.phone}?text=${encodeURIComponent(fillTemplate(ackTemplate, r, clinic.name))}`;
+            return (
+              <li key={r.id} className={`req req--${r.status}`}>
+                <div className="req__who">
+                  <span className="avatar" aria-hidden="true">{initials(r.name)}</span>
+                  <div>
+                    <b>{r.name}</b>
+                    <small><Clock size={13} aria-hidden="true" /> {timeAgo(r.receivedAt)}</small>
+                  </div>
+                </div>
+
+                <div className="req__what">
+                  <b>{r.reason}</b>
+                  <small><CalendarDays size={13} aria-hidden="true" /> Prefers {prettyDate(r.date)}</small>
+                  {r.message && <p>“{r.message}”</p>}
+                </div>
+
+                <label className="req__status">
+                  <span className="sr">Status for {r.name}</span>
+                  <select className={`status status--${r.status}`} value={r.status}
+                    onChange={(e) => setStatus(r, e.target.value)}>
+                    {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  </select>
+                  <ChevronDown size={16} aria-hidden="true" />
+                </label>
+
+                <div className="req__actions">
+                  <a className="btn btn--primary" href={`tel:+91${r.phone}`} aria-label={`Call ${r.name}`}
+                    onClick={() => r.status === 'new' && setStatus(r, 'called')}>
+                    <Phone size={18} aria-hidden="true" /> Call
+                  </a>
+                  <a className="btn btn--ghost" href={wa} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${r.name}`}>
+                    <MessageCircle size={18} aria-hidden="true" /> WhatsApp
+                  </a>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/* ───────── automations ───────── */
+
+const SAMPLE_PATIENT = { name: 'Riya Sharma', phone: '9876500011', reason: 'Teeth Whitening', date: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) };
+
+function Automations({ autos, onToggle, onEdit, onReset }) {
+  const on = autos.filter((a) => a.enabled).length;
+  return (
+    <section aria-labelledby="auto-title">
+      <h2 id="auto-title" className="adm-h">Automations</h2>
+      <p className="adm-sub">{on} of {autos.length} running. Turn each one on or off, and edit what patients and staff receive.</p>
+
+      <ul className="autos">
+        {autos.map((a) => (
+          <li key={a.id} className={`auto${a.enabled ? ' is-on' : ''}`}>
+            <div className="auto__head">
+              <span className="auto__icon" aria-hidden="true">
+                {a.id === 'team' || a.id === 'nudge' ? <Bell size={22} /> : <Send size={22} />}
+              </span>
+              <div className="auto__title">
+                <h3>{a.title}</h3>
+                <p>{a.desc}</p>
+              </div>
+              <button type="button" role="switch" aria-checked={a.enabled} aria-label={`${a.title}: ${a.enabled ? 'on' : 'off'}`}
+                className="switch" onClick={() => onToggle(a)}>
+                <span />
+              </button>
+            </div>
+
+            <dl className="auto__meta">
+              <div><dt>Runs</dt><dd>{a.trigger}</dd></div>
+              <div><dt>Sent via</dt><dd>{a.channel}</dd></div>
+              <div><dt>Last run</dt><dd>{a.lastRun == null ? 'Never' : timeAgo(Date.now() - a.lastRun * 60000)}</dd></div>
+            </dl>
+
+            <details className="auto__edit">
+              <summary>Edit message</summary>
+              <label>
+                <span className="sr">Message for {a.title}</span>
+                <textarea rows="3" value={a.template} onChange={(e) => onEdit(a, e.target.value)} />
+              </label>
+              <p className="hint">Placeholders: {'{name}'} {'{phone}'} {'{reason}'} {'{date}'} {'{clinic}'}</p>
+              <div className="preview">
+                <small>Preview</small>
+                <p>{fillTemplate(a.template, SAMPLE_PATIENT, clinic.name)}</p>
+              </div>
+              <button type="button" className="linkbtn" onClick={() => onReset(a)}>
+                <RotateCcw size={15} aria-hidden="true" /> Restore original message
+              </button>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/* ───────── activity ───────── */
+
+function ActivityLog({ log }) {
+  const icon = { auto: <Send size={16} />, alert: <Bell size={16} />, staff: <UserRound size={16} /> };
+  const label = { auto: 'Automatic', alert: 'Staff alert', staff: 'Done by staff' };
+  return (
+    <section aria-labelledby="act-title">
+      <h2 id="act-title" className="adm-h">Activity</h2>
+      <p className="adm-sub">Everything the automations sent and every change made here, newest first.</p>
+      <ol className="log">
+        {log.map((l) => (
+          <li key={l.id} className={`log__row log__row--${l.type}`}>
+            <span className="log__icon" aria-hidden="true">{icon[l.type]}</span>
+            <div>
+              <p>{l.text}</p>
+              <small>{label[l.type]} · {timeAgo(l.at)}{l.sample ? ' · sample' : ''}</small>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/* ───────── page shell ───────── */
+
+export default function Admin() {
+  const [tab, setTab] = useState('requests');
+  const [saved, setSaved] = usePersisted({ status: {}, auto: {}, log: [] });
+  const base = useMemo(() => {
+    const sample = seedRequests();
+    try {
+      const liveDemo = JSON.parse(localStorage.getItem('sw-appointments-v2') || '[]').map((a) => ({ ...a, receivedAt: a.receivedAt || Date.now(), date: a.date || new Date().toISOString().slice(0, 10), message: [a.patientId ? `Patient ID: ${a.patientId}` : '', a.doctor ? `Doctor: ${a.doctor}` : '', a.time ? `Time: ${a.time}` : '', a.message || ''].filter(Boolean).join(' · ') }));
+      return [...liveDemo, ...sample];
+    } catch { return sample; }
+  }, []);
+  const baseLog = useMemo(seedLog, []);
+
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = 'Clinic dashboard | Sparkling Whites';
+    const meta = document.createElement('meta');
+    meta.name = 'robots'; meta.content = 'noindex,nofollow';
+    document.head.appendChild(meta);
+    window.scrollTo(0, 0);
+    return () => { document.title = prevTitle; meta.remove(); };
+  }, []);
+
+  const requests = base.map((r) => ({ ...r, status: saved.status[r.id] || r.status }));
+  const autos = AUTOMATIONS.map((a) => ({ ...a, ...(saved.auto[a.id] || {}) }));
+  const log = [...saved.log, ...baseLog].sort((a, b) => b.at - a.at);
+  const waiting = requests.filter((r) => r.status === 'new').length;
+  const ackTemplate = autos.find((a) => a.id === 'ack').template;
+
+  const addLog = (text) => ({ id: `u${Date.now()}`, type: 'staff', text, at: Date.now() });
+
+  const setStatus = (r, status) => {
+    // Keep the public booking demo and dashboard in sync in this browser.
+    try {
+      const rows = JSON.parse(localStorage.getItem('sw-appointments-v2') || '[]');
+      localStorage.setItem('sw-appointments-v2', JSON.stringify(rows.map((item) => item.id === r.id ? { ...item, status } : item)));
+    } catch { /* demo storage unavailable */ }
+    setSaved((s) => ({
+      ...s,
+      status: { ...s.status, [r.id]: status },
+      log: [addLog(`${r.name} marked ${statusLabel(status)}`), ...s.log].slice(0, 40),
+    }));
+  };
+
+  const patchAuto = (a, patch, logText) =>
+    setSaved((s) => ({
+      ...s,
+      auto: { ...s.auto, [a.id]: { ...(s.auto[a.id] || {}), ...patch } },
+      log: logText ? [addLog(logText), ...s.log].slice(0, 40) : s.log,
+    }));
+
+  const tabs = [
+    { id: 'requests', label: 'Requests', icon: Inbox, badge: waiting },
+    { id: 'automations', label: 'Automations', icon: Zap },
+    { id: 'activity', label: 'Activity', icon: Activity },
+  ];
+
+  return (
+    <div className="adm">
+      <header className="adm__top">
+        <div className="container adm__top-in">
+          <Logo href="/" sub="Clinic dashboard" onClick={goHome} />
+          <a className="btn btn--ghost adm__back" href="/" onClick={goHome}>
+            <ArrowLeft size={18} aria-hidden="true" /> <span>Back to website</span>
+          </a>
+        </div>
+      </header>
+
+      <div className="container adm__body">
+        <nav className="adm__nav" aria-label="Dashboard sections">
+          {tabs.map((t) => (
+            <button key={t.id} type="button" className={`navbtn${tab === t.id ? ' is-on' : ''}`}
+              aria-current={tab === t.id ? 'page' : undefined} onClick={() => { setTab(t.id); window.scrollTo(0, 0); }}>
+              <t.icon size={22} aria-hidden="true" />
+              <span>{t.label}</span>
+              {t.badge > 0 && <i aria-label={`${t.badge} waiting`}>{t.badge}</i>}
+            </button>
+          ))}
+        </nav>
+
+        <main className="adm__main">
+          <div className="demo" role="note">
+            <Info size={18} aria-hidden="true" />
+            <p><b>Demo mode:</b> sample patients, saved in this browser only. Nothing is sent.</p>
+          </div>
+
+          {tab === 'requests' && <Stats requests={requests} log={log} />}
+
+          {tab === 'requests' && <Requests requests={requests} setStatus={setStatus} ackTemplate={ackTemplate} />}
+          {tab === 'automations' && (
+            <Automations autos={autos}
+              onToggle={(a) => patchAuto(a, { enabled: !a.enabled }, `Automation “${a.title}” turned ${a.enabled ? 'off' : 'on'}`)}
+              onEdit={(a, template) => patchAuto(a, { template })}
+              onReset={(a) => patchAuto(a, { template: AUTOMATIONS.find((x) => x.id === a.id).template }, `Message restored for “${a.title}”`)} />
+          )}
+          {tab === 'activity' && <ActivityLog log={log} />}
+        </main>
+      </div>
+    </div>
+  );
+}
