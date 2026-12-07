@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox, Zap, Activity, ArrowLeft, Search, Phone, MessageCircle, Clock, CalendarDays, Info,
-  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown,
+  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown, LogOut,
 } from 'lucide-react';
 import { clinic } from './data.js';
 import {
   STATUSES, AUTOMATIONS, seedRequests, seedLog, fillTemplate, timeAgo,
 } from './adminData.js';
 import Logo from './Logo.jsx';
-import { getWaConfig, getAdminKey, saveAdminKey, waSend } from './waApi.js';
-import { apiOn, hasAdminKey, adminState, patchStatus, putAutomation, addLogRemote } from './api.js';
+import { getWaConfig, getAdminKey, saveAdminKey, clearAdminKey, waSend } from './waApi.js';
+import { apiOn, hasAdminKey, adminLogin, adminState, patchStatus, putAutomation, addLogRemote } from './api.js';
 import { hydrate } from './clinicStore.js';
 import { Doctors, ClinicSettings, WhatsAppDash } from './AdminExtra.jsx';
 import { navigate } from './route.js';
@@ -276,18 +276,27 @@ export default function Admin() {
   const apiMode = apiOn();
   const [remote, setRemote] = useState(null);
   const [dbMsg, setDbMsg] = useState('');
-  const [keyInput, setKeyInput] = useState('');
+  const [needLogin, setNeedLogin] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [user, setUser] = useState('');
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try {
       const s = await adminState();
-      setRemote(s); setDbMsg('');
+      setRemote(s); setNeedLogin(false); setDbMsg('');
       hydrate({ doctors: s.doctors, settings: s.settings });
-    } catch (e) { setRemote(null); setDbMsg(e.status === 401 ? 'That admin key is not correct.' : `Could not reach the database server: ${e.message}`); }
+    } catch (e) {
+      setRemote(null);
+      if (e.status === 401) { const had = hasAdminKey(); clearAdminKey(); setNeedLogin(true); setDbMsg(had ? 'Your session has ended. Please sign in again.' : ''); }
+      else { setNeedLogin(false); setDbMsg(`Could not reach the server: ${e.message}`); }
+    }
+    setChecking(false);
   }, []);
   useEffect(() => {
-    if (!apiMode || !hasAdminKey()) return undefined;
+    if (!apiMode) return undefined;
     load();
-    const t = setInterval(load, 30000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
     return () => clearInterval(t);
   }, [apiMode, load]);
   useEffect(() => {
@@ -354,7 +363,43 @@ export default function Admin() {
     { id: 'clinic', label: 'Clinic', icon: Settings2 },
   ];
   const logStaff = (text) => (remote ? pushLog('staff', text) : setSaved((s) => ({ ...s, log: [addLog(text), ...s.log].slice(0, 40) })));
-  const connect = (e) => { e.preventDefault(); saveAdminKey(keyInput.trim()); load(); };
+  const signIn = async (e) => {
+    e.preventDefault(); setBusy(true); setDbMsg('');
+    try { const r = await adminLogin(user.trim(), pass); saveAdminKey(r.token); setPass(''); await load(); }
+    catch (err) { setDbMsg(err.status === 0 || err.name === 'TypeError' ? 'Could not reach the server. Check VITE_API_URL and that the backend is running (and allows this website address).' : err.message); }
+    setBusy(false);
+  };
+  const signOut = () => { clearAdminKey(); setRemote(null); setNeedLogin(true); setMenu(false); setPass(''); };
+
+  if (apiMode && !remote) {
+    if (!needLogin) {
+      return (
+        <div className="adm adm--login">
+          <div className="login" role="status">
+            <Logo href="/" onClick={goHome} />
+            <h1 className="adm-h">{checking ? 'Opening dashboard…' : 'Cannot reach the server'}</h1>
+            {!checking && <p className="adm-note adm-note--err" role="alert">{dbMsg || 'The server did not answer.'} The free server may be waking up (up to a minute), or the backend address or allowed website address is wrong.</p>}
+            {!checking && <button type="button" className="btn btn--primary btn--block" onClick={() => { setChecking(true); load(); }}>Try again</button>}
+            <a className="linkbtn" href="/" onClick={goHome}>Back to website</a>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="adm adm--login">
+        <form className="login" onSubmit={signIn}>
+          <Logo href="/" onClick={goHome} />
+          <h1 className="adm-h">Staff sign in</h1>
+          <p className="adm-sub">Clinic dashboard for Sparkling Whites.</p>
+          {dbMsg && <p className="adm-note adm-note--err" role="alert">{dbMsg}</p>}
+          <label className="adm-field">Username<input autoComplete="username" value={user} onChange={(e) => setUser(e.target.value)} required /></label>
+          <label className="adm-field">Password<input type="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} required /></label>
+          <button type="submit" className="btn btn--primary btn--block" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <a className="linkbtn" href="/" onClick={goHome}>Back to website</a>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="adm">
@@ -379,6 +424,7 @@ export default function Admin() {
                   <li><button type="button" onClick={() => { setTab('clinic'); setMenu(false); }}><Settings2 size={17} aria-hidden="true" /> Clinic details</button></li>
                   <li><button type="button" onClick={() => { setTab('doctors'); setMenu(false); }}><Stethoscope size={17} aria-hidden="true" /> Doctors</button></li>
                   <li><a href="/" onClick={goHome}><ArrowLeft size={17} aria-hidden="true" /> Back to website</a></li>
+                  {apiMode && remote?.protected && <li><button type="button" onClick={signOut}><LogOut size={17} aria-hidden="true" /> Sign out</button></li>}
                 </ul>
               )}
             </div>
@@ -406,17 +452,9 @@ export default function Admin() {
             </div>
           )}
           {apiMode && remote && (
-            <div className="demo demo--ok" role="status"><Info size={18} aria-hidden="true" /><p><b>Connected to the PostgreSQL database.</b> Changes are saved for everyone and update the website.</p></div>
+            <div className="demo demo--ok" role="status"><Info size={18} aria-hidden="true" /><p><b>Connected to the PostgreSQL database.</b> Changes are saved for everyone and update the website.{!remote.protected && ' Demo mode: this dashboard has no password yet.'}</p></div>
           )}
           {dbMsg && <p className="adm-note adm-note--err" role="alert">{dbMsg}</p>}
-          {apiMode && !remote && (
-            <form className="auto adm-form" onSubmit={connect}>
-              <h2 className="adm-h adm-h--sm">Connect to the database</h2>
-              <p className="hint">Enter the admin key set as <code>ADMIN_API_KEY</code> on the server. It is kept for this browser tab only.</p>
-              <label className="adm-field">Admin key<input type="password" autoComplete="off" value={keyInput} onChange={(e) => setKeyInput(e.target.value)} /></label>
-              <div className="req__actions"><button type="submit" className="btn btn--primary">Connect</button></div>
-            </form>
-          )}
 
           {(!apiMode || remote) && <>
           {tab === 'requests' && <Stats requests={requests} log={log} />}

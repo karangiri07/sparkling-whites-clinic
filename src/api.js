@@ -10,7 +10,7 @@ export const hasAdminKey = () => !!getAdminKey();
 async function req(path, { admin = false, body, method } = {}) {
   const res = await fetch(`${apiBase()}${path}`, {
     method: method || (body ? 'POST' : 'GET'),
-    headers: { 'Content-Type': 'application/json', ...(admin ? { 'x-admin-key': getAdminKey() } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(admin && getAdminKey() ? { Authorization: `Bearer ${getAdminKey()}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -31,7 +31,8 @@ export const lookupPatient = (id) => req(`/api/public/patients/${encodeURICompon
 export const createAppointment = (a) => req('/api/public/appointments', { body: a });
 export const sendDoctorRequest = (r) => req('/api/public/doctor-requests', { body: r });
 
-// dashboard (needs the admin key)
+// dashboard (needs a signed-in session)
+export const adminLogin = (username, password) => req('/api/admin/login', { body: { username, password } });
 export const adminState = () => req('/api/admin/state', { admin: true });
 export const putDoctors = (list) => req('/api/admin/doctors', { admin: true, method: 'PUT', body: list });
 export const putSettings = (s) => req('/api/admin/settings', { admin: true, method: 'PUT', body: s });

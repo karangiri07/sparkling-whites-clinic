@@ -145,3 +145,8 @@ patients and Patient IDs, appointments, doctors and timings, clinic details, aut
 What the database does: the website loads doctors/timings/clinic details from it, new bookings are checked on the server (valid doctor, working day and slot), and a unique index makes **double-booking impossible**. Cancelled/completed/rejected bookings free the slot. Doctors, photos, timings, clinic details, statuses and automations edited in the dashboard are saved for everyone.
 
 Security notes: the dashboard has no login (by request); the **admin key** is what protects the data, so keep it secret and use HTTPS. Anyone who knows the key can read patient data. Add real staff login before storing real patient information, and back up the database.
+
+## Dashboard login (on/off)
+
+- **Demo / showing the project:** leave `ADMIN_PASSWORD` (and `ADMIN_API_KEY`) empty on Render. `/admin` (via the © in the footer) opens straight away, with a note "Demo mode".
+- **Professional launch:** in Render → Environment add `ADMIN_USERNAME` (e.g. `admin`) and a long `ADMIN_PASSWORD`, then redeploy. The staff sign-in page appears automatically and all admin data is locked.

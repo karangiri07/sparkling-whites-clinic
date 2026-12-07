@@ -8,14 +8,14 @@ Sparkling Whites backend: FastAPI + PostgreSQL + Meta WhatsApp Cloud API.
 Tables are created automatically on startup (schema.sql). Secrets live only in .env.
 Public endpoints (used by the website): /api/public/*       Staff endpoints (x-admin-key): /api/admin/*
 """
-import asyncio, hashlib, hmac, os, random, re, string, time
+import asyncio, base64, hashlib, hmac, json, os, random, re, string, time
 from collections import defaultdict, deque
 from datetime import date as Date, datetime, timezone
 from typing import List, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
@@ -30,7 +30,12 @@ TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
 PHONE_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
 VERIFY = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 APP_SECRET = os.getenv("META_APP_SECRET", "")
-ADMIN_KEY = os.getenv("ADMIN_API_KEY", "")
+ADMIN_KEY = os.getenv("ADMIN_API_KEY", "")            # optional service key (n8n / scripts)
+ADMIN_USER = os.getenv("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")      # the dashboard password: set a long one in Render
+PROTECTED = bool(ADMIN_PASSWORD or ADMIN_KEY)          # no password set -> open dashboard (for demos)
+SESSION_SECRET = os.getenv("SESSION_SECRET") or hashlib.sha256(f"sw|{ADMIN_PASSWORD}|{ADMIN_KEY}".encode()).hexdigest()
+SESSION_HOURS = int(os.getenv("SESSION_HOURS", "12"))
 ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
 N8N_URL = os.getenv("N8N_WEBHOOK_URL", "")
 GRAPH = f"https://graph.facebook.com/{os.getenv('GRAPH_VERSION', 'v21.0')}"
@@ -51,9 +56,38 @@ def shutdown():
 
 
 # ───────── helpers ─────────
-def need_admin(key: Optional[str]):
-    if not ADMIN_KEY or not hmac.compare_digest(key or "", ADMIN_KEY):
-        raise HTTPException(401, "Wrong or missing admin key.")
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def make_token(user: str) -> str:
+    body = _b64(json.dumps({"u": user, "exp": int(time.time()) + SESSION_HOURS * 3600}).encode())
+    sig = _b64(hmac.new(SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+    return f"{body}.{sig}"
+
+
+def check_token(token: str) -> bool:
+    try:
+        body, sig = token.split(".", 1)
+        want = _b64(hmac.new(SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, want):
+            return False
+        pad = "=" * (-len(body) % 4)
+        return json.loads(base64.urlsafe_b64decode(body + pad))["exp"] > time.time()
+    except Exception:
+        return False
+
+
+def admin(authorization: Optional[str] = Header(None), x_admin_key: Optional[str] = Header(None)):
+    """Staff only: a signed login token (Authorization: Bearer …) or the optional service key (x-admin-key).
+    If neither ADMIN_PASSWORD nor ADMIN_API_KEY is set, the dashboard is OPEN (demo / showing the project)."""
+    if not PROTECTED:
+        return
+    if authorization and authorization.lower().startswith("bearer ") and check_token(authorization[7:].strip()):
+        return
+    if ADMIN_KEY and x_admin_key and hmac.compare_digest(x_admin_key, ADMIN_KEY):
+        return
+    raise HTTPException(401, "Please sign in again.")
 
 
 _hits = defaultdict(deque)
@@ -224,16 +258,33 @@ def doctor_request(p: DoctorRequestIn, request: Request):
 
 
 # ───────── staff dashboard ─────────
+class LoginIn(BaseModel):
+    username: str = Field(max_length=80)
+    password: str = Field(max_length=200)
+
+
+@app.post("/api/admin/login")
+async def login(body: LoginIn, request: Request):
+    limit(request, "login", n=6, per=300)  # 6 tries per 5 minutes per address
+    if not ADMIN_PASSWORD:
+        raise HTTPException(503, "The server has no ADMIN_PASSWORD set yet.")
+    ok_user = hmac.compare_digest(body.username.strip().lower().encode(), ADMIN_USER.lower().encode())
+    ok_pass = hmac.compare_digest(body.password.encode(), ADMIN_PASSWORD.encode())
+    if not (ok_user and ok_pass):
+        await asyncio.sleep(0.6)
+        raise HTTPException(401, "Wrong username or password.")
+    return {"token": make_token(ADMIN_USER), "expiresInHours": SESSION_HOURS}
+
+
 @app.get("/api/admin/state")
-def admin_state(x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+def admin_state(_: None = Depends(admin)):
     appts = [appt_out(r) for r in db.q("SELECT * FROM appointments ORDER BY created_at DESC LIMIT 500")]
     docs = [doctor_out(r) for r in db.q("SELECT * FROM doctors ORDER BY position, id")]
     s = db.q("SELECT value FROM settings WHERE key='clinic'", one=True)
     autos = {r["id"]: {"enabled": r["enabled"], "template": r["template"]} for r in db.q("SELECT * FROM automations")}
     log = [{"id": f"l{r['id']}", "type": r["type"], "text": r["text"], "at": ms(r["at"])} for r in db.q("SELECT * FROM activity_log ORDER BY at DESC LIMIT 60")]
     reqs = [{**r, "createdAt": ms(r["created_at"])} for r in db.q("SELECT * FROM doctor_requests ORDER BY created_at DESC LIMIT 50")]
-    return {"appointments": appts, "doctors": docs, "settings": (s or {}).get("value", {}), "automations": autos, "log": log, "doctorRequests": reqs}
+    return {"appointments": appts, "doctors": docs, "settings": (s or {}).get("value", {}), "automations": autos, "log": log, "doctorRequests": reqs, "protected": PROTECTED}
 
 
 class StatusIn(BaseModel):
@@ -241,8 +292,7 @@ class StatusIn(BaseModel):
 
 
 @app.patch("/api/admin/appointments/{aid}")
-def set_status(aid: str, body: StatusIn, x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+def set_status(aid: str, body: StatusIn, _: None = Depends(admin)):
     try:
         r = db.q("UPDATE appointments SET status=%s, updated_at=now() WHERE id=%s RETURNING *", (body.status, aid), one=True)
     except UniqueViolation:
@@ -271,9 +321,8 @@ class DoctorIn(BaseModel):
 
 
 @app.put("/api/admin/doctors")
-def put_doctors(items: List[DoctorIn], x_admin_key: Optional[str] = Header(None)):
+def put_doctors(items: List[DoctorIn], _: None = Depends(admin)):
     """Replace the doctor list (add / edit / remove in one call). Existing appointments are kept."""
-    need_admin(x_admin_key)
     ids = [d.id for d in items]
     with db.pool.connection() as con:
         con.execute("DELETE FROM doctors WHERE NOT (id = ANY(%s))", (ids,))
@@ -293,8 +342,7 @@ class SettingsIn(BaseModel):
 
 
 @app.put("/api/admin/settings")
-def put_settings(s: SettingsIn, x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+def put_settings(s: SettingsIn, _: None = Depends(admin)):
     db.q("INSERT INTO settings (key,value) VALUES ('clinic',%s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", (Jsonb(s.model_dump()),))
     return {"ok": True}
 
@@ -305,8 +353,7 @@ class AutoIn(BaseModel):
 
 
 @app.put("/api/admin/automations/{aid}")
-def put_automation(aid: str, a: AutoIn, x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+def put_automation(aid: str, a: AutoIn, _: None = Depends(admin)):
     db.q("""INSERT INTO automations (id,enabled,template) VALUES (%s,%s,%s)
             ON CONFLICT (id) DO UPDATE SET enabled=EXCLUDED.enabled, template=EXCLUDED.template""", (aid, a.enabled, a.template))
     return {"ok": True}
@@ -318,8 +365,7 @@ class LogIn(BaseModel):
 
 
 @app.post("/api/admin/log")
-def add_log(l: LogIn, x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+def add_log(l: LogIn, _: None = Depends(admin)):
     db.q("INSERT INTO activity_log (type,text) VALUES (%s,%s)", (l.type if l.type in ("staff", "auto", "alert") else "staff", l.text))
     return {"ok": True}
 
@@ -367,8 +413,7 @@ class Outgoing(BaseModel):
 
 
 @app.post("/api/whatsapp/send")
-async def send(msg: Outgoing, x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+async def send(msg: Outgoing, _: None = Depends(admin)):
     if not (TOKEN and PHONE_ID):
         raise HTTPException(400, "Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in .env.")
     async with httpx.AsyncClient(timeout=15) as c:
@@ -381,8 +426,7 @@ async def send(msg: Outgoing, x_admin_key: Optional[str] = Header(None)):
 
 
 @app.get("/api/whatsapp/status")
-async def wa_status(x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+async def wa_status(_: None = Depends(admin)):
     if not (TOKEN and PHONE_ID):
         return {"connected": False, "message": "Backend is running, but WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID are missing in .env."}
     async with httpx.AsyncClient(timeout=10) as c:
@@ -394,8 +438,7 @@ async def wa_status(x_admin_key: Optional[str] = Header(None)):
 
 
 @app.get("/api/whatsapp/conversations")
-def conversations(x_admin_key: Optional[str] = Header(None)):
-    need_admin(x_admin_key)
+def conversations(_: None = Depends(admin)):
     now = time.time()
     out = []
     for p in db.q("SELECT phone, MAX(ts) last FROM wa_messages GROUP BY phone ORDER BY last DESC LIMIT 50"):

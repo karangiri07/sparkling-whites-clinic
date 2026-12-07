@@ -12,6 +12,7 @@ export const getWaConfig = () => {
 export const saveWaConfig = (c) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { /* ignore */ } };
 export const getAdminKey = () => { try { return sessionStorage.getItem(ADMIN_KEY) || ''; } catch { return ''; } };
 export const saveAdminKey = (k) => { try { sessionStorage.setItem(ADMIN_KEY, k); } catch { /* ignore */ } };
+export const clearAdminKey = () => { try { sessionStorage.removeItem(ADMIN_KEY); } catch { /* ignore */ } };
 
 export const makeToken = () => `sw_${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
 export const webhookUrl = (c) => `${(c.backendUrl || 'https://your-backend.example.com').replace(/\/+$/, '')}/webhook/whatsapp`;
@@ -21,7 +22,7 @@ async function call(path, opts = {}) {
   if (!c.backendUrl) throw new Error('Add your backend URL first.');
   const res = await fetch(`${c.backendUrl.replace(/\/+$/, '')}${path}`, {
     ...opts,
-    headers: { 'Content-Type': 'application/json', 'x-admin-key': getAdminKey(), ...(opts.headers || {}) },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAdminKey()}`, ...(opts.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || data.error || `Backend replied ${res.status}`);

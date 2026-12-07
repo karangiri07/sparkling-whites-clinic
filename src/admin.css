@@ -237,3 +237,10 @@
 @media (max-width: 719px) { .adm .brand__text small { display: none; } }
 .demo--ok { background: #e8f8ee; border-color: #bfe6cf; color: #0d5a37; }
 .demo--ok svg { color: #1f9d63; }
+
+/* sign-in page */
+.adm--login { display: grid; place-items: center; padding: 24px var(--gutter); }
+.login { display: grid; gap: 14px; width: min(100%, 420px); padding: 28px 24px; border: 1px solid var(--line); border-radius: var(--r-lg, 24px); background: #fff; box-shadow: 0 24px 60px rgba(7, 59, 70, .12); }
+.login .brand { justify-self: start; }
+.login .adm-sub { margin: 0 0 4px; }
+.login .linkbtn { justify-self: center; }

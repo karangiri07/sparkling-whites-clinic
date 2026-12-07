@@ -8,7 +8,7 @@ import {
   getDoctors, saveDoctors, getSettings, saveSettings, DAY_NAMES, slotsFor, timingText,
 } from './clinicStore.js';
 import { timeAgo } from './adminData.js';
-import { getWaConfig, saveWaConfig, getAdminKey, saveAdminKey, makeToken, webhookUrl, waStatus, waConversations, waSend } from './waApi.js';
+import { getWaConfig, saveWaConfig, getAdminKey, makeToken, webhookUrl, waStatus, waConversations, waSend } from './waApi.js';
 
 const initials = (name) => name.replace(/^dr\.?\s*/i, '').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 
@@ -209,12 +209,11 @@ const SAMPLE_CHATS = [
 
 function MetaConnect({ onLive }) {
   const [c, setC] = useState(() => { const x = getWaConfig(); return x.verifyToken ? x : { ...x, verifyToken: makeToken() }; });
-  const [key, setKey] = useState(getAdminKey);
   const [state, setState] = useState({ kind: 'idle', text: '' });
   const [testTo, setTestTo] = useState('');
   const set = (p) => setC((x) => ({ ...x, ...p }));
   const copy = (t) => { try { navigator.clipboard.writeText(t); setState({ kind: 'ok', text: 'Copied.' }); } catch { /* ignore */ } };
-  const save = () => { saveWaConfig(c); saveAdminKey(key); setState({ kind: 'ok', text: 'Saved in this browser.' }); };
+  const save = () => { saveWaConfig(c); setState({ kind: 'ok', text: 'Saved in this browser.' }); };
   const check = async () => {
     save(); setState({ kind: 'busy', text: 'Checking…' });
     try {
@@ -240,7 +239,6 @@ function MetaConnect({ onLive }) {
       </ol>
       <div className="adm-grid">
         <label className="adm-field">Backend URL<input value={c.backendUrl} onChange={(e) => set({ backendUrl: e.target.value })} placeholder="https://your-backend.onrender.com" /></label>
-        <label className="adm-field">Admin key (kept for this tab only)<input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="ADMIN_API_KEY from backend .env" /></label>
         <label className="adm-field">Phone number ID<input inputMode="numeric" value={c.phoneNumberId} onChange={(e) => set({ phoneNumberId: e.target.value })} /></label>
         <label className="adm-field">WhatsApp Business account ID<input inputMode="numeric" value={c.wabaId} onChange={(e) => set({ wabaId: e.target.value })} /></label>
         <label className="adm-field adm-span">Callback URL for Meta
