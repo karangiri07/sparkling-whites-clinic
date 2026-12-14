@@ -861,3 +861,6 @@ a, button, summary { touch-action: manipulation; }
   .about__grid li { align-content: start; }
 }
 @media (min-width: 1280px) { .about__photo { aspect-ratio: 2.7 / 1; } .about__grid li { padding-bottom: 20px; } }
+
+.appt-consent { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 4px; font-size: 14px; line-height: 1.4; cursor: pointer; }
+.appt-consent input { width: 20px; height: 20px; margin-top: 1px; flex: none; accent-color: #1f9d63; }

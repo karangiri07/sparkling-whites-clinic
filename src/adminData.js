@@ -49,16 +49,40 @@ export function seedRequests() {
 
 export const AUTOMATIONS = [
   {
-    id: 'ack', title: 'Instant WhatsApp acknowledgment', channel: 'WhatsApp',
-    trigger: 'When a new request arrives', enabled: true, lastRun: 12,
+    id: 'ack', title: 'Instant WhatsApp acknowledgment', channel: 'WhatsApp to patient',
+    trigger: 'Right after a patient requests an appointment (only if they ticked the WhatsApp box)', enabled: true, lastRun: 12,
     desc: 'Patients get a reply within seconds, so they know the clinic has their request.',
-    template: 'Hi {name}, thank you for contacting {clinic}. We received your request for {reason}. Our team will call you shortly to confirm a time.',
+    template: 'Hi {name}, thank you for contacting {clinic}. We received your request for {reason} on {date} at {time} with {doctor}. Our team will confirm your slot shortly. Reply STOP to stop messages.',
   },
   {
-    id: 'team', title: 'Alert the clinic team', channel: 'WhatsApp + email',
+    id: 'team', title: 'Alert the clinic team', channel: 'WhatsApp to staff',
     trigger: 'When a new request arrives', enabled: true, lastRun: 12,
-    desc: 'The front desk is told about every new request, even when nobody is watching this page.',
-    template: 'New appointment request: {name} ({phone}) for {reason}. Preferred date: {date}.',
+    desc: 'The front desk is told about every new request, even when nobody is watching this page. Needs the staff WhatsApp number on the server.',
+    template: 'New appointment request: {name} ({phone}) for {reason} on {date} at {time} with {doctor}.',
+  },
+  {
+    id: 'confirmed', title: 'Booking confirmed message', channel: 'WhatsApp to patient',
+    trigger: 'When staff mark a request Confirmed', enabled: true, lastRun: null,
+    desc: 'The patient gets the final date, time and doctor. They can reply CANCEL if they cannot come.',
+    template: 'Hi {name}, your appointment at {clinic} is confirmed for {date} at {time} with {doctor}. Please arrive 10 minutes early. To cancel, reply CANCEL.',
+  },
+  {
+    id: 'cancelled', title: 'Cancellation or rejection notice', channel: 'WhatsApp to patient',
+    trigger: 'When staff mark a request Cancelled or Rejected', enabled: true, lastRun: null,
+    desc: 'Tells the patient politely and points them to the booking page.',
+    template: 'Hi {name}, your appointment request at {clinic} for {date} at {time} is not going ahead. Please book another time at {site} or call {clinic_phone}.',
+  },
+  {
+    id: 'remind', title: 'Reminder: 24 hours before', channel: 'WhatsApp to patient',
+    trigger: '24 hours before a Confirmed appointment (sent between 7 am and 9 pm)', enabled: true, lastRun: 1200,
+    desc: 'Fewer missed appointments. Patients can reply CANCEL to free the slot.',
+    template: 'Hi {name}, a reminder of your appointment at {clinic} on {date} at {time} with {doctor}. Reply CANCEL if you cannot come.',
+  },
+  {
+    id: 'remind2h', title: 'Reminder: 2 hours before', channel: 'WhatsApp to patient',
+    trigger: '2 hours before a Confirmed appointment', enabled: true, lastRun: null,
+    desc: 'A last nudge on the day of the visit.',
+    template: 'Hi {name}, your appointment at {clinic} is today at {time} with {doctor}. See you soon! Reply CANCEL if you cannot come.',
   },
   {
     id: 'nudge', title: 'Call-back reminder for staff', channel: 'WhatsApp to staff',
@@ -67,28 +91,16 @@ export const AUTOMATIONS = [
     template: 'Reminder: {name} ({phone}) is still waiting for a call-back about {reason}.',
   },
   {
-    id: 'remind', title: 'Appointment reminder', channel: 'WhatsApp',
-    trigger: 'The evening before a Confirmed appointment', enabled: true, lastRun: 1200,
-    desc: 'Fewer missed appointments. Patients can reply to reschedule.',
-    template: 'Hi {name}, a reminder of your appointment at {clinic} on {date}. Reply here if you need to reschedule.',
-  },
-  {
-    id: 'thanks', title: 'Post-visit thank-you', channel: 'WhatsApp',
+    id: 'thanks', title: 'Post-visit thank-you', channel: 'WhatsApp to patient',
     trigger: 'The day after a visit is marked Completed', enabled: false, lastRun: null,
     desc: 'A short follow-up that checks how the patient is feeling.',
     template: 'Hi {name}, thank you for visiting {clinic}. We hope you are comfortable. Reply here if you have any questions about your care.',
   },
   {
-    id: 'wa-booking', title: 'WhatsApp appointment booking assistant', channel: 'WhatsApp',
-    trigger: 'When a patient messages the clinic WhatsApp number', enabled: false, lastRun: null,
-    desc: 'Guides patients through patient ID lookup, doctor speciality, available dates and time slots. Requires a connected WhatsApp Cloud API webhook and booking backend.',
-    template: 'Welcome to {clinic}! Reply 1 to book an appointment, 2 to check an existing booking, or 3 to speak with our clinic team.',
-  },
-  {
-    id: 'approval-alerts', title: 'Booking approval notifications', channel: 'WhatsApp to patient + assigned dentist',
-    trigger: 'When admin accepts or rejects a booking', enabled: false, lastRun: null,
-    desc: 'Sends the final appointment status, date and time to the patient and assigned dentist after admin action. Requires verified phone numbers and WhatsApp Cloud API templates.',
-    template: 'Hi {name}, your appointment request at {clinic} for {reason} on {date} has been reviewed. Our clinic team will share the final confirmation details.',
+    id: 'autoreply', title: 'Auto-reply to patient messages', channel: 'WhatsApp reply',
+    trigger: 'When a patient messages the clinic WhatsApp number', enabled: true, lastRun: null,
+    desc: 'Answers 1 to book, 2 for timings and address, 3 for their appointment, 4 to reach the team, CANCEL to cancel, and STOP to stop messages.',
+    template: 'Hello! This is {clinic}.\nReply with a number:\n1 - Book an appointment\n2 - Clinic timings and address\n3 - My appointment\n4 - Talk to our team\nReply STOP to stop automatic messages.',
   },
 ];
 
@@ -119,6 +131,10 @@ export function fillTemplate(template, r, clinicName) {
     .replaceAll('{clinic}', clinicName)
     .replaceAll('{reason}', r.reason)
     .replaceAll('{phone}', r.phone)
+    .replaceAll('{time}', r.time || '10:30 AM')
+    .replaceAll('{doctor}', r.doctor || 'Dr. A. Sharma')
+    .replaceAll('{site}', 'our website')
+    .replaceAll('{clinic_phone}', 'the clinic')
     .replaceAll('{date}', date);
 }
 

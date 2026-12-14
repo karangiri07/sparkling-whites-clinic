@@ -39,3 +39,13 @@ export const putSettings = (s) => req('/api/admin/settings', { admin: true, meth
 export const patchStatus = (id, status) => req(`/api/admin/appointments/${id}`, { admin: true, method: 'PATCH', body: { status } });
 export const putAutomation = (id, a) => req(`/api/admin/automations/${id}`, { admin: true, method: 'PUT', body: a });
 export const addLogRemote = (type, text) => req('/api/admin/log', { admin: true, body: { type, text } });
+
+// Download the saved data as a CSV file (opens in Excel / Google Sheets). kind: 'appointments' | 'patients'
+export async function downloadCsv(kind) {
+  const res = await fetch(`${apiBase()}/api/admin/export/${kind}.csv`, { headers: getAdminKey() ? { Authorization: `Bearer ${getAdminKey()}` } : {} });
+  if (!res.ok) throw new Error(res.status === 401 ? 'Please sign in again.' : `The server replied ${res.status}.`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: `${kind}-${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

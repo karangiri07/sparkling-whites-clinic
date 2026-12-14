@@ -150,3 +150,6 @@ Security notes: the dashboard has no login (by request); the **admin key** is wh
 
 - **Demo / showing the project:** leave `ADMIN_PASSWORD` (and `ADMIN_API_KEY`) empty on Render. `/admin` (via the © in the footer) opens straight away, with a note "Demo mode".
 - **Professional launch:** in Render → Environment add `ADMIN_USERNAME` (e.g. `admin`) and a long `ADMIN_PASSWORD`, then redeploy. The staff sign-in page appears automatically and all admin data is locked.
+
+## Appointment booking + WhatsApp automation
+See WHATSAPP_SETUP.md. Tests: `cd backend && DATABASE_URL=... pytest test_automation.py`. CSV export in /admin -> Requests.

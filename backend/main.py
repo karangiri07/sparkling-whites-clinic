@@ -8,22 +8,23 @@ Sparkling Whites backend: FastAPI + PostgreSQL + Meta WhatsApp Cloud API.
 Tables are created automatically on startup (schema.sql). Secrets live only in .env.
 Public endpoints (used by the website): /api/public/*       Staff endpoints (x-admin-key): /api/admin/*
 """
-import asyncio, base64, hashlib, hmac, json, os, random, re, string, time
+import asyncio, base64, csv, hashlib, hmac, io, json, os, random, re, string, time
 from collections import defaultdict, deque
 from datetime import date as Date, datetime, timezone
 from typing import List, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 load_dotenv()
+import automation  # noqa: E402
 import db  # noqa: E402  (after load_dotenv so DATABASE_URL is read)
 
 TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
@@ -45,13 +46,28 @@ app = FastAPI(title="Sparkling Whites API")
 app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 
+async def _automation_loop():
+    """Every minute: send the reminders that are due (24 h and 2 h before, thank-yous, staff nudges)."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await run_in_threadpool(automation.run_automations)
+        except Exception as e:  # never let the loop die
+            print("automation loop error:", e)
+
+
 @app.on_event("startup")
-def startup():
-    db.init()
+async def startup():
+    await run_in_threadpool(db.init)
+    if os.getenv("AUTOMATION_LOOP", "1") != "0":
+        app.state.loop = asyncio.create_task(_automation_loop())
 
 
 @app.on_event("shutdown")
-def shutdown():
+async def shutdown():
+    t = getattr(app.state, "loop", None)
+    if t:
+        t.cancel()
     db.pool.close()
 
 
@@ -117,7 +133,7 @@ def appt_out(r):
     return {"id": r["id"], "patientId": r["patient_id"], "name": r["name"], "phone": r["phone"], "email": r["email"] or "",
             "role": r["role"] or "", "doctorId": r["doctor_id"], "doctor": r["doctor"] or "", "specialty": r["specialty"] or "",
             "reason": r["reason"] or "", "date": r["date"].isoformat(), "time": r["time"], "message": r["message"] or "",
-            "status": r["status"], "receivedAt": ms(r["created_at"]), "createdAt": ms(r["created_at"])}
+            "status": r["status"], "waConsent": r.get("wa_consent", False), "receivedAt": ms(r["created_at"]), "createdAt": ms(r["created_at"])}
 
 
 def doctor_out(r):
@@ -212,17 +228,18 @@ class AppointmentIn(BaseModel):
     date: Date
     time: str
     message: str = Field("", max_length=1000)
+    waConsent: bool = False   # the patient ticked "send me appointment updates on WhatsApp"
 
 
 @app.post("/api/public/appointments")
-def create_appointment(a: AppointmentIn, request: Request):
+def create_appointment(a: AppointmentIn, request: Request, tasks: BackgroundTasks):
     limit(request, "appointments", n=8)
     phone = clean_phone(a.phone)
     d = db.q("SELECT * FROM doctors WHERE id=%s AND active", (a.doctorId,), one=True)
     if not d:
         raise HTTPException(422, "This dentist is not available for booking.")
     dd = d["data"]
-    if a.date < datetime.now().date():
+    if a.date < automation.now_ist().date():
         raise HTTPException(422, "Choose a date from today onwards.")
     if int(a.date.strftime("%w")) not in dd.get("days", []):
         raise HTTPException(422, "The selected dentist is not available on this day.")
@@ -230,13 +247,14 @@ def create_appointment(a: AppointmentIn, request: Request):
         raise HTTPException(422, "That time is not one of this dentist's slots.")
     aid = rid("APT", 8)
     try:
-        r = db.q("""INSERT INTO appointments (id,patient_id,doctor_id,doctor,specialty,name,phone,email,role,reason,date,time,message)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+        r = db.q("""INSERT INTO appointments (id,patient_id,doctor_id,doctor,specialty,name,phone,email,role,reason,date,time,message,wa_consent)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                  (aid, a.patientId or None, d["id"], dd.get("name"), dd.get("specialty"), a.name.strip(), phone, a.email, a.role,
-                  a.reason, a.date, a.time, a.message), one=True)
+                  a.reason, a.date, a.time, a.message, a.waConsent), one=True)
     except UniqueViolation:
         raise HTTPException(409, "This slot was just taken. Please choose another time.")
     db.q("INSERT INTO activity_log (type,text) VALUES ('auto',%s)", (f"New request from {a.name.strip()}",))
+    tasks.add_task(automation.on_created, aid)      # acknowledgment to the patient + alert to the team
     return appt_out(r)
 
 
@@ -281,10 +299,14 @@ def admin_state(_: None = Depends(admin)):
     appts = [appt_out(r) for r in db.q("SELECT * FROM appointments ORDER BY created_at DESC LIMIT 500")]
     docs = [doctor_out(r) for r in db.q("SELECT * FROM doctors ORDER BY position, id")]
     s = db.q("SELECT value FROM settings WHERE key='clinic'", one=True)
-    autos = {r["id"]: {"enabled": r["enabled"], "template": r["template"]} for r in db.q("SELECT * FROM automations")}
+    autos = automation.all_autos()
+    msgs = automation.messages_for([a["id"] for a in appts])
+    for a in appts:
+        a["messages"] = msgs.get(a["id"], [])
     log = [{"id": f"l{r['id']}", "type": r["type"], "text": r["text"], "at": ms(r["at"])} for r in db.q("SELECT * FROM activity_log ORDER BY at DESC LIMIT 60")]
     reqs = [{**r, "createdAt": ms(r["created_at"])} for r in db.q("SELECT * FROM doctor_requests ORDER BY created_at DESC LIMIT 50")]
-    return {"appointments": appts, "doctors": docs, "settings": (s or {}).get("value", {}), "automations": autos, "log": log, "doctorRequests": reqs, "protected": PROTECTED}
+    return {"appointments": appts, "doctors": docs, "settings": (s or {}).get("value", {}), "automations": autos, "log": log, "doctorRequests": reqs, "protected": PROTECTED,
+            "whatsapp": {"mode": automation.mode(), "staffAlerts": bool(automation.staff_numbers()), "cron": bool(os.getenv("CRON_SECRET"))}}
 
 
 class StatusIn(BaseModel):
@@ -292,14 +314,17 @@ class StatusIn(BaseModel):
 
 
 @app.patch("/api/admin/appointments/{aid}")
-def set_status(aid: str, body: StatusIn, _: None = Depends(admin)):
+def set_status(aid: str, body: StatusIn, tasks: BackgroundTasks, _: None = Depends(admin)):
     try:
-        r = db.q("UPDATE appointments SET status=%s, updated_at=now() WHERE id=%s RETURNING *", (body.status, aid), one=True)
+        r = db.q("""UPDATE appointments SET status=%s, updated_at=now(),
+                    confirmed_at = CASE WHEN %s='confirmed' AND confirmed_at IS NULL THEN now() ELSE confirmed_at END
+                    WHERE id=%s RETURNING *""", (body.status, body.status, aid), one=True)
     except UniqueViolation:
         raise HTTPException(409, "Another live booking already holds this slot.")
     if not r:
         raise HTTPException(404, "Appointment not found.")
     db.q("INSERT INTO activity_log (type,text) VALUES ('staff',%s)", (f"{r['name']} marked {body.status}",))
+    tasks.add_task(automation.on_status, aid, body.status)   # confirmation / cancellation message to the patient
     return appt_out(r)
 
 
@@ -393,10 +418,19 @@ async def incoming(request: Request, x_hub_signature_256: Optional[str] = Header
             for change in entry.get("changes", []):
                 v = change.get("value", {})
                 names = {c.get("wa_id"): c.get("profile", {}).get("name") for c in v.get("contacts", [])}
-                for m in v.get("messages", []):
+                for st in v.get("statuses", []):                    # delivery receipts for messages we sent
+                    err = ((st.get("errors") or [{}])[0]).get("title")
+                    automation.on_status_update(st.get("id"), st.get("status"), err)
+                for m in v.get("messages", []):                     # messages from patients
                     text = (m.get("text") or {}).get("body") or f"[{m.get('type')}]"
-                    db.q("INSERT INTO wa_messages (phone,name,direction,text,ts,unread) VALUES (%s,%s,'in',%s,%s,1)",
-                         (m["from"], names.get(m["from"]) or m["from"], text, int(m.get("timestamp", time.time()))))
+                    name = names.get(m["from"]) or m["from"]
+                    db.q("INSERT INTO wa_messages (phone,name,direction,text,ts,unread,kind,wamid) VALUES (%s,%s,'in',%s,%s,1,'in',%s)",
+                         (m["from"], name, text, int(m.get("timestamp", time.time())), m.get("id")))
+                    if m.get("type") == "text":
+                        try:
+                            automation.on_inbound(m["from"], name, text)    # menu, timings, CANCEL, STOP ...
+                        except Exception as e:
+                            print("auto-reply error:", e)
     await run_in_threadpool(store)
     if N8N_URL:
         try:
@@ -414,14 +448,11 @@ class Outgoing(BaseModel):
 
 @app.post("/api/whatsapp/send")
 async def send(msg: Outgoing, _: None = Depends(admin)):
-    if not (TOKEN and PHONE_ID):
+    if not automation.can_send():
         raise HTTPException(400, "Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in .env.")
-    async with httpx.AsyncClient(timeout=15) as c:
-        r = await c.post(f"{GRAPH}/{PHONE_ID}/messages", headers={"Authorization": f"Bearer {TOKEN}"},
-                         json={"messaging_product": "whatsapp", "to": msg.to, "type": "text", "text": {"body": msg.text}})
-    if r.status_code >= 400:
-        raise HTTPException(r.status_code, r.json().get("error", {}).get("message", "Meta rejected the message."))
-    await run_in_threadpool(lambda: db.q("INSERT INTO wa_messages (phone,name,direction,text,ts) VALUES (%s,%s,'out',%s,%s)", (msg.to, msg.to, msg.text, int(time.time()))))
+    ok, err = await run_in_threadpool(lambda: automation.send(msg.to, "manual", msg.text, None, None, msg.to, respect_optout=False))
+    if not ok:
+        raise HTTPException(502, err or "Meta rejected the message.")
     return {"ok": True}
 
 
@@ -449,7 +480,58 @@ def conversations(_: None = Depends(admin)):
     return {"conversations": out}
 
 
+# ───────── reminders from outside (for hosts that sleep, e.g. Render free plan) ─────────
+@app.api_route("/api/cron/run", methods=["GET", "POST"])
+async def cron(key: str = Query(""), x_cron_key: Optional[str] = Header(None)):
+    """Call this every 5 minutes from a free cron service. It also keeps the server awake.
+    Needs CRON_SECRET in the environment; the same value goes in ?key=... or the x-cron-key header."""
+    secret = os.getenv("CRON_SECRET", "")
+    if not secret:
+        raise HTTPException(404, "Not found.")
+    if not hmac.compare_digest((x_cron_key or key).encode(), secret.encode()):
+        raise HTTPException(403, "Wrong key.")
+    return {"ok": True, "result": await run_in_threadpool(automation.run_automations)}
+
+
+# ───────── download the saved data (CSV opens in Excel / Google Sheets) ─────────
+def _safe(v):
+    s = "" if v is None else str(v)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s   # stops spreadsheet formula tricks
+
+
+def _ist(dt):
+    return dt.astimezone(automation.IST).strftime("%Y-%m-%d %H:%M") if dt else ""
+
+
+def _csv(name, header, rows):
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(header)
+    for r in rows:
+        w.writerow([_safe(x) for x in r])
+    return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}-{automation.now_ist():%Y-%m-%d}.csv"'})
+
+
+@app.get("/api/admin/export/appointments.csv")
+def export_appointments(_: None = Depends(admin)):
+    rows = db.q("SELECT * FROM appointments ORDER BY created_at DESC")
+    return _csv("appointments",
+                ["Request ID", "Patient ID", "Name", "Phone", "Email", "Doctor", "Treatment", "Date", "Time", "Status", "WhatsApp consent",
+                 "Note", "Requested at (IST)", "Confirmed at (IST)", "Acknowledgment sent", "Confirmation sent", "24h reminder sent", "2h reminder sent"],
+                [[r["id"], r["patient_id"], r["name"], r["phone"], r["email"], r["doctor"], r["reason"], r["date"], r["time"], r["status"],
+                  "Yes" if r["wa_consent"] else "No", r["message"], _ist(r["created_at"]), _ist(r["confirmed_at"]), _ist(r["ack_sent_at"]),
+                  _ist(r["confirm_sent_at"]), _ist(r["remind24_sent_at"]), _ist(r["remind2_sent_at"])] for r in rows])
+
+
+@app.get("/api/admin/export/patients.csv")
+def export_patients(_: None = Depends(admin)):
+    rows = db.q("SELECT * FROM patients ORDER BY created_at DESC")
+    return _csv("patients", ["Patient ID", "Name", "Guardian", "Phone", "Email", "Date of birth", "Gender", "Address", "Registered as", "Registered at (IST)"],
+                [[r["id"], r["name"], r["guardian_name"], r["phone"], r["email"], r["dob"], r["gender"], r["address"], r["role"], _ist(r["created_at"])] for r in rows])
+
+
 @app.get("/health")
 def health():
     db.q("SELECT 1")
-    return {"ok": True, "database": "up"}
+    return {"ok": True, "database": "up", "whatsapp": automation.mode()}

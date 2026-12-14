@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox, Zap, Activity, ArrowLeft, Search, Phone, MessageCircle, Clock, CalendarDays, Info,
-  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown, LogOut,
+  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown, LogOut, Download, Check, X,
 } from 'lucide-react';
 import { clinic } from './data.js';
 import {
   STATUSES, AUTOMATIONS, seedRequests, seedLog, fillTemplate, timeAgo,
 } from './adminData.js';
 import Logo from './Logo.jsx';
-import { getWaConfig, getAdminKey, saveAdminKey, clearAdminKey, waSend } from './waApi.js';
-import { apiOn, hasAdminKey, adminLogin, adminState, patchStatus, putAutomation, addLogRemote } from './api.js';
+import { saveAdminKey, clearAdminKey } from './waApi.js';
+import { apiOn, hasAdminKey, adminLogin, adminState, patchStatus, putAutomation, addLogRemote, downloadCsv } from './api.js';
 import { hydrate } from './clinicStore.js';
 import { Doctors, ClinicSettings, WhatsAppDash } from './AdminExtra.jsx';
 import { navigate } from './route.js';
@@ -69,7 +69,28 @@ function Stats({ requests, log }) {
 
 /* ───────── requests ───────── */
 
-function Requests({ requests, setStatus, ackTemplate }) {
+const WA_KIND = { ack: 'Received', confirmed: 'Confirmed', cancelled: 'Cancelled', remind: 'Reminder', thanks: 'Thank-you' };
+const WA_STATE = { sent: 'sent', delivered: 'delivered', read: 'read', failed: 'failed', test: 'test only' };
+
+/** What WhatsApp has done for this booking (database mode only). */
+function WaTrail({ r }) {
+  if (r.waConsent === undefined) return null;
+  if (!r.waConsent) return <p className="wa-trail wa-trail--off"><MessageCircle size={13} aria-hidden="true" /> Did not tick WhatsApp. Call this patient.</p>;
+  const msgs = r.messages || [];
+  return (
+    <p className="wa-trail">
+      <MessageCircle size={13} aria-hidden="true" />
+      {msgs.length === 0 && <span>WhatsApp allowed. Messages will show here.</span>}
+      {msgs.map((m, i) => (
+        <span key={i} className={`wa-chip wa-chip--${m.status || 'sent'}`} title={m.error || `${WA_KIND[m.kind] || m.kind} message ${WA_STATE[m.status] || m.status}, ${timeAgo(m.at)}`}>
+          {m.status === 'failed' ? <X size={11} aria-hidden="true" /> : <Check size={11} aria-hidden="true" />} {WA_KIND[m.kind] || m.kind} · {WA_STATE[m.status] || m.status}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function Requests({ requests, setStatus, ackTemplate, onExport }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
 
@@ -106,6 +127,12 @@ function Requests({ requests, setStatus, ackTemplate }) {
             </button>
           ))}
         </div>
+        {onExport && (
+          <div className="export">
+            <button type="button" className="btn btn--ghost" onClick={() => onExport('appointments')}><Download size={16} aria-hidden="true" /> Download requests (CSV)</button>
+            <button type="button" className="btn btn--ghost" onClick={() => onExport('patients')}><Download size={16} aria-hidden="true" /> Download patients (CSV)</button>
+          </div>
+        )}
       </div>
 
       {shown.length === 0 ? (
@@ -132,6 +159,7 @@ function Requests({ requests, setStatus, ackTemplate }) {
                   <b>{r.reason}</b>
                   <small><CalendarDays size={13} aria-hidden="true" /> {prettyDate(r.date)}{r.time ? `, ${r.time}` : ""}{r.doctor ? ` · ${r.doctor}` : ""}</small>
                   {r.message && <p>“{r.message}”</p>}
+                  <WaTrail r={r} />
                 </div>
 
                 <label className="req__status">
@@ -165,12 +193,29 @@ function Requests({ requests, setStatus, ackTemplate }) {
 
 const SAMPLE_PATIENT = { name: 'Riya Sharma', phone: '9876500011', reason: 'Teeth Whitening', date: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) };
 
-function Automations({ autos, onToggle, onEdit, onReset }) {
+const WA_NOTE = {
+  off: 'WhatsApp is not connected yet, so no message is sent. Add the Meta token and phone number ID on the server.',
+  test: 'Test mode: messages are saved here but nothing is sent to patients.',
+  text: 'WhatsApp is connected and sends the messages below as plain text. Meta only delivers plain text to patients who messaged the clinic in the last 24 hours. For real reminders use approved Meta templates (see the guide).',
+  templates: 'WhatsApp is connected and uses your approved Meta templates. For those, the wording approved in Meta is what patients see.',
+};
+
+function Automations({ autos, onToggle, onEdit, onReset, wa }) {
   const on = autos.filter((a) => a.enabled).length;
   return (
     <section aria-labelledby="auto-title">
       <h2 id="auto-title" className="adm-h">Automations</h2>
       <p className="adm-sub">{on} of {autos.length} running. Turn each one on or off, and edit what patients and staff receive.</p>
+      {wa && (
+        <div className={`demo ${wa.mode === 'off' ? '' : 'demo--ok'}`} role="status">
+          <Info size={18} aria-hidden="true" />
+          <p>
+            <b>{wa.mode === 'off' ? 'WhatsApp not connected.' : wa.mode === 'test' ? 'Test mode.' : 'WhatsApp connected.'}</b> {WA_NOTE[wa.mode]}
+            {!wa.staffAlerts && ' Staff alerts are off until a staff WhatsApp number is set on the server.'}
+            {!wa.cron && ' Reminders run while the server is awake; add the free cron ping so they also run when it sleeps.'}
+          </p>
+        </div>
+      )}
 
       <ul className="autos">
         {autos.map((a) => (
@@ -201,7 +246,7 @@ function Automations({ autos, onToggle, onEdit, onReset }) {
                 <span className="sr">Message for {a.title}</span>
                 <textarea rows="3" value={a.template} onChange={(e) => onEdit(a, e.target.value)} />
               </label>
-              <p className="hint">Placeholders: {'{name}'} {'{phone}'} {'{reason}'} {'{date}'} {'{clinic}'}</p>
+              <p className="hint">Placeholders: {'{name}'} {'{date}'} {'{time}'} {'{doctor}'} {'{reason}'} {'{clinic}'} {'{phone}'}</p>
               <div className="preview">
                 <small>Preview</small>
                 <p>{fillTemplate(a.template, SAMPLE_PATIENT, clinic.name)}</p>
@@ -329,16 +374,10 @@ export default function Admin() {
       } catch { /* demo storage unavailable */ }
       setSaved((s) => ({ ...s, status: { ...s.status, [r.id]: status }, log: [addLog(`${r.name} marked ${statusLabel(status)}`), ...s.log].slice(0, 40) }));
     }
-    // When WhatsApp is connected and "Booking approval notifications" is on, tell the patient.
-    const auto = autos.find((a) => a.id === 'approval-alerts');
-    if (auto?.enabled && getWaConfig().backendUrl && getAdminKey() && ['confirmed', 'rejected', 'cancelled'].includes(status) && r.phone) {
-      const text = `${fillTemplate(auto.template, r, clinic.name)} Status: ${statusLabel(status)}.`;
-      const to = `91${String(r.phone).replace(/\D/g, '').slice(-10)}`;
-      waSend(to, text)
-        .then(() => pushLog('auto', `WhatsApp sent to ${r.name}: ${statusLabel(status)}`))
-        .catch((e) => pushLog('alert', `WhatsApp to ${r.name} failed: ${e.message}`));
-    }
+    // In database mode the server sends the confirmation / cancellation WhatsApp message itself.
   };
+
+  const exportData = async (kind) => { try { await downloadCsv(kind); } catch (e) { setDbMsg(e.message); } };
 
   const patchAuto = (a, patch, logText) => {
     if (remote) {
@@ -459,12 +498,12 @@ export default function Admin() {
           {(!apiMode || remote) && <>
           {tab === 'requests' && <Stats requests={requests} log={log} />}
 
-          {tab === 'requests' && <Requests requests={requests} setStatus={setStatus} ackTemplate={ackTemplate} />}
+          {tab === 'requests' && <Requests requests={requests} setStatus={setStatus} ackTemplate={ackTemplate} onExport={remote ? exportData : null} />}
           {tab === 'doctors' && <Doctors onLog={logStaff} />}
           {tab === 'whatsapp' && <WhatsAppDash autos={autos} log={log} />}
           {tab === 'clinic' && <ClinicSettings onLog={logStaff} />}
           {tab === 'automations' && (
-            <Automations autos={autos}
+            <Automations autos={autos} wa={remote?.whatsapp}
               onToggle={(a) => patchAuto(a, { enabled: !a.enabled }, `Automation “${a.title}” turned ${a.enabled ? 'off' : 'on'}`)}
               onEdit={(a, template) => patchAuto(a, { template })}
               onReset={(a) => patchAuto(a, { template: AUTOMATIONS.find((x) => x.id === a.id).template }, `Message restored for “${a.title}”`)} />

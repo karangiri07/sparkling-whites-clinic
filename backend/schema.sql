@@ -85,3 +85,32 @@ CREATE TABLE IF NOT EXISTS wa_messages (
   unread     integer NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS wa_messages_phone_idx ON wa_messages (phone, ts);
+
+
+-- ───────── WhatsApp automation (added later; every statement is safe to run again) ─────────
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_consent       boolean NOT NULL DEFAULT false;  -- patient ticked "send me WhatsApp updates"
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS confirmed_at     timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ack_sent_at      timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS team_sent_at     timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS nudge_sent_at    timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS confirm_sent_at  timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cancel_sent_at   timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS remind24_sent_at timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS remind2_sent_at  timestamptz;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS thanks_sent_at   timestamptz;
+CREATE INDEX IF NOT EXISTS appointments_phone_idx ON appointments (phone);
+
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS appointment_id text;
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS kind           text;                       -- ack | confirmed | cancelled | remind | thanks | team | nudge | reply | manual
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS status         text;                       -- sent | delivered | read | failed | test
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS wamid          text;                       -- Meta's message id (used for delivery receipts)
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS error          text;
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS created_at     timestamptz NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS wa_messages_wamid_idx ON wa_messages (wamid);
+CREATE INDEX IF NOT EXISTS wa_messages_appt_idx  ON wa_messages (appointment_id);
+
+-- Numbers that replied STOP: no automatic message is ever sent to them until they reply START.
+CREATE TABLE IF NOT EXISTS wa_optout (
+  phone  text PRIMARY KEY,                      -- 91XXXXXXXXXX
+  at     timestamptz NOT NULL DEFAULT now()
+);
