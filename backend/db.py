@@ -8,7 +8,9 @@ from psycopg_pool import ConnectionPool
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/sparkling_whites")
 pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=int(os.getenv("DB_POOL_MAX", "8")), open=False,
-                      kwargs={"row_factory": dict_row}, timeout=15)
+                      kwargs={"row_factory": dict_row}, timeout=15,
+                      check=ConnectionPool.check_connection,  # drop dead connections (Neon closes idle ones)
+                      max_idle=120, max_lifetime=1800)
 
 DEFAULT_DOCTORS = json.loads((Path(__file__).parent / "default_doctors.json").read_text())
 
