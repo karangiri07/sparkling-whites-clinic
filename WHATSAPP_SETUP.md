@@ -44,3 +44,9 @@ cron-job.org (free) -> new job -> URL `https://sparkling-whites-clinic.onrender.
 
 ## Rules
 Never put the token in the website or GitHub. Set ADMIN_PASSWORD on Render before real patient data. Message only patients who ticked the box; STOP is respected automatically.
+
+## Auto-reply knows the clinic
+The assistant answers free-text questions in English / Hindi / Hinglish from /admin -> Clinic (address, hours, phone, email, Google Maps link), the dentists list and the treatments: "kahan hai", "timings", "doctors", "implant", "dard ho raha hai", "email", "photo". It never quotes fees (it says the dentist decides after an examination). Anything it cannot match gets the menu (1 book, 2 timings, 3 my appointment, 4 team). Fill /admin -> Clinic fully, and optionally CLINIC_PHOTO_URL on Render for photos.
+
+## Emails (optional)
+Render env: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER=your Gmail, SMTP_PASS=Gmail App Password (Google Account -> Security -> 2-Step Verification -> App passwords), STAFF_EMAIL=clinic inbox. Patients who typed an email get: request received, confirmed, cancelled, 24 h and 2 h reminders. The clinic gets one email per new booking. Each email goes once. Test first with EMAIL_DRY_RUN=1.

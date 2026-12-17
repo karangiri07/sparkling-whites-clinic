@@ -18,7 +18,7 @@ export const DEFAULT_DOCTORS = [
 
 export const DEFAULT_SETTINGS = {
   phoneDisplay: clinic.phoneDisplay, phoneTel: clinic.phoneTel, hours: clinic.hours,
-  whatsapp: '', addressFull: clinic.addressFull || '',
+  whatsapp: '', addressFull: clinic.addressFull || '', email: '', mapUrl: clinic.mapUrl || '',
 };
 
 const read = (key, fallback) => { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } };

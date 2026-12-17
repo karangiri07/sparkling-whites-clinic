@@ -260,3 +260,13 @@
 .wa-fail { color: #9b1c1c; font-weight: 600; }
 .wa-tick { vertical-align: -2px; margin-left: 4px; color: #6b8085; }
 .wa-tick--read { color: #1a8cd8; }
+
+/* WhatsApp-style chat window */
+.wa-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #0b7a66; color: #fff; border-radius: var(--r-md) var(--r-md) 0 0; }
+.wa-head .avatar { background: #d7f2e3; color: #0b7a66; }
+.wa-head h2 { margin: 0; font-size: 1.05rem; color: #fff; }
+.wa-head p { margin: 2px 0 0; font-size: .82rem; opacity: .85; }
+.wa-thread--phone { margin-top: 0; border-radius: 0 0 var(--r-md) var(--r-md); min-height: 260px; max-height: 60vh; overflow-y: auto; background: #e9e2d6; background-image: radial-gradient(rgba(0,0,0,.035) 1px, transparent 1px); background-size: 14px 14px; }
+.wa-thread--phone .wa-msg { box-shadow: 0 1px 1px rgba(0,0,0,.12); border-radius: 12px; white-space: pre-line; }
+.wa-thread--phone .wa-msg--in { justify-self: start; border-top-left-radius: 2px; }
+.wa-thread--phone .wa-msg--out { border-top-right-radius: 2px; }

@@ -49,3 +49,5 @@ export async function downloadCsv(kind) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+export const assistantTest = (phone, text) => req('/api/admin/assistant-test', { admin: true, method: 'POST', body: { phone, text } });

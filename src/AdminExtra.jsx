@@ -8,6 +8,7 @@ import {
   getDoctors, saveDoctors, getSettings, saveSettings, DAY_NAMES, slotsFor, timingText,
 } from './clinicStore.js';
 import { timeAgo } from './adminData.js';
+import { assistantTest } from './api.js';
 import { getWaConfig, saveWaConfig, getAdminKey, makeToken, webhookUrl, waStatus, waConversations, waSend, waMarkRead } from './waApi.js';
 
 const initials = (name) => name.replace(/^dr\.?\s*/i, '').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
@@ -182,6 +183,9 @@ export function ClinicSettings({ onLog }) {
           <label className="adm-field">Clinic WhatsApp number<input inputMode="tel" value={s.whatsapp} onChange={(e) => set({ whatsapp: e.target.value })} placeholder="919876543210 (with country code)" /></label>
           <label className="adm-field">Opening hours<input value={s.hours} onChange={(e) => set({ hours: e.target.value })} /></label>
           <label className="adm-field adm-span">Address<textarea rows="2" value={s.addressFull} onChange={(e) => set({ addressFull: e.target.value })} /></label>
+          <label className="adm-field">Clinic email<input type="email" value={s.email || ''} onChange={(e) => set({ email: e.target.value })} placeholder="clinic@example.com" /></label>
+          <label className="adm-field">Google Maps link<input value={s.mapUrl || ''} onChange={(e) => set({ mapUrl: e.target.value })} placeholder="https://maps.app.goo.gl/..." /></label>
+          <p className="hint adm-span">The WhatsApp assistant uses these details (address, hours, phone, email, map link, dentists) to answer patients' questions, and emails show them too.</p>
         </div>
         <div className="req__actions">
           <button type="submit" className="btn btn--primary"><Save size={18} aria-hidden="true" /> Save details</button>
@@ -269,6 +273,9 @@ export function WhatsAppDash({ autos, log }) {
   const connected = live.on;
   const CHATS = live.on ? (live.chats || []) : SAMPLE_CHATS;
   const [reply, setReply] = useState('');
+  const [testPhone, setTestPhone] = useState('');
+  const [testQ, setTestQ] = useState('');
+  const [testMsg, setTestMsg] = useState('');
   const [sendMsg, setSendMsg] = useState('');
   const refresh = () => waConversations().then((d) => setLive({ on: true, chats: d.conversations || [] })).catch(() => {});
   useEffect(() => {
@@ -287,9 +294,11 @@ export function WhatsAppDash({ autos, log }) {
     return (
       <section aria-labelledby="chat-title">
         <button type="button" className="linkbtn" onClick={() => setOpen(null)}><ArrowLeft size={16} aria-hidden="true" /> All chats</button>
-        <h2 id="chat-title" className="adm-h">{chat.name}</h2>
-        <p className="adm-sub">+91 {chat.phone} · {chat.handled === 'bot' ? 'Answered by the booking assistant' : 'Needs a person from the clinic'}</p>
-        <ol className="wa-thread">
+        <div className="wa-head">
+          <span className="avatar" aria-hidden="true">{initials(chat.name)}</span>
+          <div><h2 id="chat-title">{chat.name}</h2><p>+91 {chat.phone} · {chat.handled === 'bot' ? 'Answered by the assistant' : 'Needs a person from the clinic'}</p></div>
+        </div>
+        <ol className="wa-thread wa-thread--phone">
           {chat.msgs.map(([dir, text, ago, status, kind], i) => (
             <li key={i} className={`wa-msg wa-msg--${dir}`}>
               <p>{text}</p>
@@ -349,6 +358,16 @@ export function WhatsAppDash({ autos, log }) {
         <li className="stat stat--good"><b>{waOn}</b><span>Automations on</span><small>Using WhatsApp</small></li>
         <li className="stat"><b>{CHATS.filter((c) => c.handled === 'bot').length}</b><span>Handled by assistant</span><small>{connected ? 'Live' : 'Sample'}</small></li>
       </ul>
+
+      {connected && (
+        <form className="wa-reply wa-test" onSubmit={(e) => { e.preventDefault(); if (!testQ.trim()) return; setTestMsg('Sending…'); assistantTest(testPhone, testQ.trim()).then(() => { setTestMsg('Sent. The answer arrives on that WhatsApp number in a few seconds.'); setTestQ(''); setTimeout(refresh, 3000); }).catch((er) => setTestMsg(er.message || 'Failed')); }}>
+          <h3 className="adm-h adm-h--sm">Try the assistant</h3>
+          <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} inputMode="numeric" placeholder="10-digit number to answer" aria-label="Phone" />
+          <input value={testQ} onChange={(e) => setTestQ(e.target.value)} placeholder="Type what a patient would write, e.g. clinic kahan hai?" aria-label="Question" />
+          <button className="btn btn--ghost" type="submit"><Bot size={16} aria-hidden="true" /> Send test</button>
+          {testMsg && <small className="wa-note" role="status">{testMsg}</small>}
+        </form>
+      )}
 
       <h3 className="adm-h adm-h--sm">Conversations {connected && <button type="button" className="linkbtn" onClick={refresh}><RefreshCw size={14} aria-hidden="true" /> Refresh</button>}</h3>
       {connected && CHATS.length === 0 && <p className="adm-sub">No chats yet. They appear here after the first WhatsApp message is sent or received.</p>}

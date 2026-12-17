@@ -872,3 +872,4 @@ a, button, summary { touch-action: manipulation; }
 .legal__block { margin: 26px 0 0; }
 .legal ul, .legal ol { padding-left: 20px; margin: 6px 0; }
 .legal a { color: #0a7d71; text-decoration: underline; }
+.appt-form label small { font-weight: 500; }

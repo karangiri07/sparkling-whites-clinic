@@ -75,12 +75,20 @@ const WA_STATE = { sent: 'sent', delivered: 'delivered', read: 'read', failed: '
 /** What WhatsApp has done for this booking (database mode only). */
 function WaTrail({ r }) {
   if (r.waConsent === undefined) return null;
+  const mails = r.emails || [];
+  const mailChips = mails.map((m, i) => (
+    <span key={`e${i}`} className={`wa-chip wa-chip--${m.status === 'sent' ? 'delivered' : m.status}`} title={m.error || `Email ${m.kind} ${m.status}`}>
+      {m.status === 'failed' ? <X size={11} aria-hidden="true" /> : <Check size={11} aria-hidden="true" />} Email {m.kind === 'ack' ? 'received' : m.kind.replace(/\d+$/, ' reminder')} · {m.status}
+    </span>
+  ));
+  if (!r.waConsent && mails.length) return <p className="wa-trail wa-trail--off"><MessageCircle size={13} aria-hidden="true" /> No WhatsApp (not ticked). {mailChips}</p>;
   if (!r.waConsent) return <p className="wa-trail wa-trail--off"><MessageCircle size={13} aria-hidden="true" /> Did not tick WhatsApp. Call this patient.</p>;
   const msgs = r.messages || [];
   return (
     <p className="wa-trail">
       <MessageCircle size={13} aria-hidden="true" />
       {msgs.length === 0 && <span>WhatsApp allowed. Messages will show here.</span>}
+      {mailChips}
       {msgs.map((m, i) => (
         <span key={i} className={`wa-chip wa-chip--${m.status || 'sent'}`} title={m.error || `${WA_KIND[m.kind] || m.kind} message ${WA_STATE[m.status] || m.status}, ${timeAgo(m.at)}`}>
           {m.status === 'failed' ? <X size={11} aria-hidden="true" /> : <Check size={11} aria-hidden="true" />} {WA_KIND[m.kind] || m.kind} · {WA_STATE[m.status] || m.status}
