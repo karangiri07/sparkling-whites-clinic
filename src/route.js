@@ -36,3 +36,5 @@ export function focusCard(id) {
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
+
+export const legalPage = () => ({ '/privacy': 'privacy', '/terms': 'terms', '/data-deletion': 'data-deletion' }[clean()] || null);

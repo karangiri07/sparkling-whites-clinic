@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import Logo from './Logo.jsx';
 import Treatments from './Treatments.jsx';
-import { isAdminPath, isDentistsPath, navigate, focusCard, hideTypedAdmin, openAdmin } from './route.js';
+import { Privacy, Terms, DataDeletion } from './Legal.jsx';
+import { isAdminPath, isDentistsPath, legalPage, navigate, focusCard, hideTypedAdmin, openAdmin } from './route.js';
 import { DoctorsSection, useDoctors } from './Dentists.jsx';
 import heroImg from './assets/hero-clinic.webp';
 import { apiOn, fetchTaken, createPatient, lookupPatient, createAppointment, sendDoctorRequest } from './api.js';
@@ -487,7 +488,7 @@ function Footer({ onEnquire, page = 'home' }) {
         </div>
         <div className="footer__bottom">
           <span><button type="button" className="footer__staff" onClick={openAdmin} aria-label="Staff">©</button> {new Date().getFullYear()} {clinic.name}. All rights reserved.</span>
-          <span>Website information does not replace a dental consultation.</span>
+          <span><a href="/privacy" onClick={(e) => { e.preventDefault(); navigate('/privacy'); }}>Privacy</a> · <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }}>Terms</a> · <a href="/data-deletion" onClick={(e) => { e.preventDefault(); navigate('/data-deletion'); }}>Delete data</a></span>
         </div>
       </div>
     </footer>
@@ -500,20 +501,25 @@ function MobileBar({ onBook }) {
 
 /* ───────── app ───────── */
 
+const LEGAL_TITLES = { privacy: 'Privacy Policy', terms: 'Terms of Service', 'data-deletion': 'Delete your data' };
+
 function Site({ page = 'home' }) {
   const [reason, setReason] = useState(reasons[0]);
   const [doctorId, setDoctorId] = useState('');
   const [bookingOpen, setBookingOpen] = useState(false);
   const onEnquire = (title, doc) => { if (title && reasons.includes(title)) setReason(title); setDoctorId(doc || ''); setBookingOpen(true); };
   useEffect(() => {
-    document.title = page === 'dentists' ? 'Our dentists | Sparkling Whites, Virar West' : 'Sparkling Whites | Dental Clinic in Global City, Virar West';
+    document.title = LEGAL_TITLES[page] ? `${LEGAL_TITLES[page]} | Sparkling Whites` : page === 'dentists' ? 'Our dentists | Sparkling Whites, Virar West' : 'Sparkling Whites | Dental Clinic in Global City, Virar West';
     const h = window.location.hash.slice(1);
     if (page === 'dentists' && h) setTimeout(() => focusCard(h), 120);
   }, [page]);
   return <>
     <a className="skip" href="#main">Skip to content</a><TopBar/><Header onEnquire={onEnquire} page={page}/>
     <main id="main">
-      {page === 'dentists'
+      {page === 'privacy' ? <Privacy />
+        : page === 'terms' ? <Terms />
+        : page === 'data-deletion' ? <DataDeletion />
+        : page === 'dentists'
         ? <DoctorsSection onEnquire={onEnquire} page />
         : <><Hero onEnquire={onEnquire}/><About/><Treatments onEnquire={onEnquire}/><DoctorsSection onEnquire={onEnquire}/><PatientInfo onEnquire={onEnquire}/><Contact/></>}
       {page === 'dentists' && <Contact/>}
@@ -533,7 +539,7 @@ const tidyOldAdminLink = () => {
 };
 
 export default function App() {
-  const read = () => { tidyOldAdminLink(); return isAdminPath() ? 'admin' : isDentistsPath() ? 'dentists' : 'home'; };
+  const read = () => { tidyOldAdminLink(); return isAdminPath() ? 'admin' : isDentistsPath() ? 'dentists' : (legalPage() || 'home'); };
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const onNav = () => setRoute(read());

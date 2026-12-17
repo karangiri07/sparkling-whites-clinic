@@ -864,3 +864,11 @@ a, button, summary { touch-action: manipulation; }
 
 .appt-consent { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 4px; font-size: 14px; line-height: 1.4; cursor: pointer; }
 .appt-consent input { width: 20px; height: 20px; margin-top: 1px; flex: none; accent-color: #1f9d63; }
+
+.legal { max-width: 720px; margin: 0 auto; padding: 56px 20px 72px; line-height: 1.65; color: #23424a; }
+.legal h1 { font-size: clamp(1.8rem, 5vw, 2.4rem); margin: 0 0 6px; color: #103c46; letter-spacing: -.03em; }
+.legal h2 { font-size: 1.15rem; margin: 0 0 6px; color: #103c46; }
+.legal__meta { color: #6b8085; margin: 0 0 22px; font-size: .9rem; }
+.legal__block { margin: 26px 0 0; }
+.legal ul, .legal ol { padding-left: 20px; margin: 6px 0; }
+.legal a { color: #0a7d71; text-decoration: underline; }
