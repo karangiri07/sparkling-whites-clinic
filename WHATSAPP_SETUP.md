@@ -14,7 +14,7 @@ Delivery ticks (sent / delivered / read / failed) show under each request.
 3. Permanent token: business.facebook.com -> Settings -> Users -> System users -> Add (Admin) -> Generate token, app = yours, permissions whatsapp_business_messaging + whatsapp_business_management. Copy the token (shown once).
 4. Add the clinic's real number: WhatsApp -> API Setup -> Add phone number (number must not be on the WhatsApp app; verify by OTP). Add payment method in WhatsApp Manager (needed for template messages).
 5. Render -> your service -> Environment: WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN (any secret text you invent, or copy from /admin -> WhatsApp), META_APP_SECRET (App settings -> Basic), STAFF_WHATSAPP, CRON_SECRET, CLINIC_NAME, SITE_URL.
-6. Webhook: Meta app -> WhatsApp -> Configuration -> Callback URL `https://sparkling-whites-clinic.onrender.com/api/whatsapp/webhook`, Verify token = same as WHATSAPP_VERIFY_TOKEN -> Verify and save -> Subscribe to field `messages`.
+6. Webhook: Meta app -> WhatsApp -> Configuration -> Callback URL `https://sparkling-whites-clinic.onrender.com/webhook/whatsapp`, Verify token = same as WHATSAPP_VERIFY_TOKEN -> Verify and save -> Subscribe to field `messages`.
 
 ## Templates (WhatsApp Manager -> Message templates -> Create, category Utility, language English)
 Variables must be exactly in this order: {{1}} first name, {{2}} clinic, {{3}} date, {{4}} time, {{5}} doctor.

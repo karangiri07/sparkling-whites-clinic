@@ -5,6 +5,7 @@ End-to-end check of the booking + WhatsApp automation, with a pretend Meta (noth
   DATABASE_URL=postgresql://postgres@localhost/sparkling_test python -m pytest -q test_automation.py
 """
 import os
+import time
 from datetime import datetime, timedelta
 
 os.environ.setdefault("DATABASE_URL", "postgresql://postgres@localhost:55432/sparkling_auto")
@@ -321,3 +322,17 @@ def test_exports_need_login_when_a_password_is_set(client, monkeypatch):
     assert client.get("/api/admin/export/appointments.csv").status_code == 401
     assert client.get("/api/admin/state").status_code == 401
     assert client.post("/api/whatsapp/send", json={"to": "919876543210", "text": "x"}).status_code == 401
+
+
+def test_chat_list_shows_messages_with_status_and_clears_unread(client):
+    a = book(client)
+    # the patient writes back
+    db.q("INSERT INTO wa_messages (phone,name,direction,text,ts,unread,kind) VALUES ('919876543210','Rahul Sharma','in','Hello',%s,1,'in')", (time.time(),))
+    chats = client.get("/api/whatsapp/conversations").json()["conversations"]
+    c = next(x for x in chats if x["id"] == "919876543210")
+    assert c["name"] == "Rahul Sharma" and c["unread"] == 1 and c["handled"] == "staff"
+    kinds = [m[4] for m in c["msgs"]]
+    assert kinds[0] == "ack" and kinds[-1] == "in" and c["msgs"][0][3] == "sent"
+    assert client.post("/api/whatsapp/read", json={"to": "9876543210", "text": ""}).status_code == 200
+    c2 = next(x for x in client.get("/api/whatsapp/conversations").json()["conversations"] if x["id"] == "919876543210")
+    assert c2["unread"] == 0

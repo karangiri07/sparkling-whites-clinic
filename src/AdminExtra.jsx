@@ -8,7 +8,7 @@ import {
   getDoctors, saveDoctors, getSettings, saveSettings, DAY_NAMES, slotsFor, timingText,
 } from './clinicStore.js';
 import { timeAgo } from './adminData.js';
-import { getWaConfig, saveWaConfig, getAdminKey, makeToken, webhookUrl, waStatus, waConversations, waSend } from './waApi.js';
+import { getWaConfig, saveWaConfig, getAdminKey, makeToken, webhookUrl, waStatus, waConversations, waSend, waMarkRead } from './waApi.js';
 
 const initials = (name) => name.replace(/^dr\.?\s*/i, '').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 
@@ -267,8 +267,17 @@ export function WhatsAppDash({ autos, log }) {
   const [live, setLive] = useState({ on: false, chats: null });
   const settings = getSettings();
   const connected = live.on;
-  const CHATS = live.chats || SAMPLE_CHATS;
-  useEffect(() => { if (!getWaConfig().backendUrl || !getAdminKey()) return; waStatus().then((r) => r.connected && waConversations().then((d) => setLive({ on: true, chats: d.conversations || null }))).catch(() => {}); }, []);
+  const CHATS = live.on ? (live.chats || []) : SAMPLE_CHATS;
+  const [reply, setReply] = useState('');
+  const [sendMsg, setSendMsg] = useState('');
+  const refresh = () => waConversations().then((d) => setLive({ on: true, chats: d.conversations || [] })).catch(() => {});
+  useEffect(() => {
+    if (!getWaConfig().backendUrl || !getAdminKey()) return undefined;
+    waStatus().then((r) => { if (r.connected) refresh(); }).catch(() => {});
+    const t = setInterval(() => { if (!document.hidden) refresh(); }, 15000);   // new messages show up by themselves
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => { if (open && live.on) waMarkRead(open).then(refresh).catch(() => {}); }, [open]);
   const waOn = autos.filter((a) => a.channel.toLowerCase().includes('whatsapp') && a.enabled).length;
   const sentToday = log.filter((l) => l.type !== 'staff' && l.at >= Date.now() - 86400000).length;
   const unread = CHATS.reduce((n, c) => n + c.unread, 0);
@@ -281,10 +290,28 @@ export function WhatsAppDash({ autos, log }) {
         <h2 id="chat-title" className="adm-h">{chat.name}</h2>
         <p className="adm-sub">+91 {chat.phone} · {chat.handled === 'bot' ? 'Answered by the booking assistant' : 'Needs a person from the clinic'}</p>
         <ol className="wa-thread">
-          {chat.msgs.map(([dir, text, ago], i) => (
-            <li key={i} className={`wa-msg wa-msg--${dir}`}><p>{text}</p><small>{timeAgo(mins(ago))}</small></li>
+          {chat.msgs.map(([dir, text, ago, status, kind], i) => (
+            <li key={i} className={`wa-msg wa-msg--${dir}`}>
+              <p>{text}</p>
+              <small>
+                {timeAgo(mins(ago))}
+                {dir === 'out' && kind && kind !== 'manual' && ' · automatic'}
+                {dir === 'out' && kind === 'manual' && ' · sent by staff'}
+                {dir === 'out' && status === 'failed' && <b className="wa-fail"> · not delivered</b>}
+                {dir === 'out' && (status === 'delivered' || status === 'read') && <CheckCheck size={13} className={status === 'read' ? 'wa-tick wa-tick--read' : 'wa-tick'} aria-label={status} />}
+                {dir === 'out' && status === 'test' && ' · test only'}
+              </small>
+            </li>
           ))}
         </ol>
+        {live.on && (
+          <form className="wa-reply" onSubmit={(e) => { e.preventDefault(); if (!reply.trim()) return; setSendMsg('Sending…'); waSend(`91${chat.phone}`, reply.trim()).then(() => { setReply(''); setSendMsg(''); refresh(); }).catch((er) => setSendMsg(er.message)); }}>
+            <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a reply…" aria-label="Reply" />
+            <button className="btn btn--primary" type="submit"><Send size={16} aria-hidden="true" /> Send</button>
+            {sendMsg && <small className="wa-note" role="status">{sendMsg}{sendMsg.includes('24') ? '' : ''}</small>}
+          </form>
+        )}
+        <p className="hint">WhatsApp lets you type a free reply only within 24 hours after the patient last wrote to you.</p>
         <div className="req__actions">
           <a className="btn btn--primary" href={`https://wa.me/91${chat.phone}`} target="_blank" rel="noreferrer"><MessageCircle size={18} aria-hidden="true" /> Reply on WhatsApp</a>
           <a className="btn btn--ghost" href={`tel:+91${chat.phone}`}><Phone size={18} aria-hidden="true" /> Call</a>
@@ -323,7 +350,8 @@ export function WhatsAppDash({ autos, log }) {
         <li className="stat"><b>{CHATS.filter((c) => c.handled === 'bot').length}</b><span>Handled by assistant</span><small>{connected ? 'Live' : 'Sample'}</small></li>
       </ul>
 
-      <h3 className="adm-h adm-h--sm">Conversations</h3>
+      <h3 className="adm-h adm-h--sm">Conversations {connected && <button type="button" className="linkbtn" onClick={refresh}><RefreshCw size={14} aria-hidden="true" /> Refresh</button>}</h3>
+      {connected && CHATS.length === 0 && <p className="adm-sub">No chats yet. They appear here after the first WhatsApp message is sent or received.</p>}
       <ul className="reqs">
         {CHATS.map((c) => (
           <li key={c.id}>

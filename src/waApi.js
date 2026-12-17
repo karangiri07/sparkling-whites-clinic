@@ -32,3 +32,4 @@ async function call(path, opts = {}) {
 export const waStatus = () => call('/api/whatsapp/status');
 export const waConversations = () => call('/api/whatsapp/conversations');
 export const waSend = (to, text) => call('/api/whatsapp/send', { method: 'POST', body: JSON.stringify({ to, text }) });
+export const waMarkRead = (to) => call('/api/whatsapp/read', { method: 'POST', body: JSON.stringify({ to, text: '' }) });

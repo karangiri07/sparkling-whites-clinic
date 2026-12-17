@@ -473,11 +473,24 @@ def conversations(_: None = Depends(admin)):
     now = time.time()
     out = []
     for p in db.q("SELECT phone, MAX(ts) last FROM wa_messages GROUP BY phone ORDER BY last DESC LIMIT 50"):
-        rows = db.q("SELECT * FROM (SELECT * FROM wa_messages WHERE phone=%s ORDER BY ts DESC LIMIT 30) s ORDER BY ts", (p["phone"],))
-        name = next((r["name"] for r in rows if r["direction"] == "in"), p["phone"])
-        out.append({"id": p["phone"], "name": name, "phone": p["phone"][-10:], "unread": sum(r["unread"] for r in rows), "handled": "staff",
-                    "at": int(p["last"] * 1000), "msgs": [[r["direction"], r["text"], max(0, int((now - r["ts"]) / 60))] for r in rows]})
+        rows = db.q("SELECT * FROM (SELECT * FROM wa_messages WHERE phone=%s ORDER BY ts DESC, id DESC LIMIT 40) s ORDER BY ts, id", (p["phone"],))
+        name = next((r["name"] for r in rows if r["direction"] == "in" and r["name"]), None) \
+            or next((r["name"] for r in rows if r["name"] and r["name"] != p["phone"]), None) or ("+" + p["phone"])
+        last = rows[-1]
+        unread = sum(r["unread"] or 0 for r in rows)
+        # "bot" = the system answered; "staff" = the patient wrote last and a person should look
+        handled = "staff" if (last["direction"] == "in" or unread) else "bot"
+        out.append({"id": p["phone"], "name": name, "phone": p["phone"][-10:], "unread": unread, "handled": handled,
+                    "at": int(p["last"] * 1000),
+                    "msgs": [[r["direction"], r["text"], max(0, int((now - r["ts"]) / 60)), r.get("status"), r.get("kind")] for r in rows]})
     return {"conversations": out}
+
+
+@app.post("/api/whatsapp/read")
+def mark_read(msg: Outgoing, _: None = Depends(admin)):
+    """Staff opened this chat: clear its unread count. (Reuses the {to,text} body; only `to` is used.)"""
+    db.q("UPDATE wa_messages SET unread=0 WHERE phone=%s AND unread>0", ("91" + "".join(c for c in msg.to if c.isdigit())[-10:],))
+    return {"ok": True}
 
 
 # ───────── reminders from outside (for hosts that sleep, e.g. Render free plan) ─────────
