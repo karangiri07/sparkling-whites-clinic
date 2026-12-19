@@ -22,6 +22,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 import db
+import emailer
+import knowledge
 
 IST = timezone(timedelta(hours=5, minutes=30))
 GRAPH = f"https://graph.facebook.com/{os.getenv('GRAPH_VERSION', 'v21.0')}"
@@ -226,6 +228,69 @@ def get_appt(aid):
     return db.q("SELECT * FROM appointments WHERE id=%s", (aid,), one=True)
 
 
+# ───────── emails (sent to the patient's email address when they gave one) ─────────
+def _mail_body(a, headline, lines):
+    s = clinic_settings()
+    f = knowledge.facts()
+    foot = [x for x in (f["address"], f"Phone: {s.get('phoneDisplay')}" if s.get("phoneDisplay") else "", f"Map: {f['map']}" if f["map"] else "",
+                        f"Website: {f['site']}" if f["site"] else "") if x]
+    text = "\n".join([f"Hi {(a['name'] or '').split(' ')[0] or 'there'},", "", headline, "", *lines, "", f"Details: {a['reason'] or 'Check-up'} on {a['date']:%A, %d %B %Y} at {a['time']} with {a['doctor'] or 'our dentist'}.",
+                      "", clinic_name(), *foot])
+    html = "<div style='font-family:Arial,sans-serif;line-height:1.55;color:#173f47'>" + "".join(
+        f"<p>{ln}</p>" if ln else "" for ln in text.split("\n")) + "</div>"
+    return text, html
+
+
+def email_patient(a, kind):
+    to = (a.get("email") or "").strip()
+    if not to or not emailer.can_send():
+        return False
+    heads = {
+        "ack": (f"We received your appointment request - {clinic_name()}", "Thank you for contacting us. We received your appointment request and our team will confirm your slot shortly.", []),
+        "confirmed": (f"Your appointment is confirmed - {clinic_name()}", "Your appointment is confirmed.", ["Please arrive 10 minutes early. If you cannot come, reply to this email or call us."]),
+        "cancelled": (f"Appointment update - {clinic_name()}", "Your appointment request could not be kept for this time.", [f"Please book another time at {site_url()} or call us."]),
+        "remind24": (f"Reminder: your appointment tomorrow - {clinic_name()}", "A reminder of your appointment.", ["If you cannot come, please let us know."]),
+        "remind2": (f"Reminder: your appointment today - {clinic_name()}", "Your appointment is in about two hours.", ["See you soon."]),
+    }
+    subject, head, extra = heads[kind]
+    text, html = _mail_body(a, head, extra)
+    ok = emailer.send_once(a["id"], kind, to, subject, text, html)
+    if ok:
+        log("auto", f"Email ({kind}) sent to {a['name']}")
+    return ok
+
+
+def email_staff_new(a):
+    to_list = emailer.staff_emails()
+    if not to_list or not emailer.can_send():
+        return
+    body = "\n".join([f"New appointment request at {clinic_name()}", "", f"Name: {a['name']}", f"Phone: {a['phone']}", f"Email: {a['email'] or '-'}",
+                      f"Treatment: {a['reason']}", f"Dentist: {a['doctor']}", f"When: {a['date']:%A, %d %B %Y} at {a['time']}",
+                      f"Note: {a['message'] or '-'}", f"WhatsApp updates: {'yes' if a['wa_consent'] else 'no, please call'}", "", "Open the dashboard (footer ©) to confirm or call back."])
+    for to in to_list:
+        emailer.send_once(a["id"], "team", to, f"New appointment request: {a['name']} ({a['date']:%d %b} {a['time']})", body)
+
+
+def run_email_reminders():
+    """Reminder emails for confirmed appointments (same timing rules as WhatsApp, 07:00-21:00 IST)."""
+    now = now_ist()
+    if not emailer.can_send() or not (WINDOW[0] <= now.hour < WINDOW[1]):
+        return 0
+    n = 0
+    today = now.date()
+    for a in db.q("SELECT * FROM appointments WHERE status='confirmed' AND email <> '' AND date BETWEEN %s AND %s", (today, today + timedelta(days=2))):
+        start = parse_start(a["date"], a["time"])
+        if not start or start <= now:
+            continue
+        left = start - now
+        conf = a["confirmed_at"].astimezone(IST) if a["confirmed_at"] else None
+        if timedelta(hours=3) < left <= timedelta(hours=24) and not (conf and conf > start - timedelta(hours=24)):
+            n += email_patient(a, "remind24")
+        if left <= timedelta(hours=2) and not (conf and conf > start - timedelta(hours=2)):
+            n += email_patient(a, "remind2")
+    return n
+
+
 # ───────── events (called right after the website or staff do something) ─────────
 def on_created(aid):
     a = get_appt(aid)
@@ -234,6 +299,8 @@ def on_created(aid):
     if a["wa_consent"] and get_auto("ack")["enabled"] and not can_send():
         log("alert", f"WhatsApp is not connected: no acknowledgment sent to {a['name']}")
     patient_message(a, "ack", "ack_sent_at", "ack", five(context(a)))
+    email_patient(a, "ack")
+    email_staff_new(a)
     au = get_auto("team")
     if au["enabled"] and can_send() and staff_numbers() and claim(aid, "team_sent_at"):
         text = render(au["template"], context(a))
@@ -250,13 +317,16 @@ def on_status(aid, status):
         return
     if status == "confirmed":
         patient_message(a, "confirmed", "confirm_sent_at", "confirmed", five(context(a)))
+        email_patient(a, "confirmed")
     elif status in ("cancelled", "rejected"):
         patient_message(a, "cancelled", "cancel_sent_at", "cancelled", five(context(a)))
+        email_patient(a, "cancelled")
 
 
 # ───────── reminders and follow-ups (run every minute, and from /api/cron/run) ─────────
 def run_automations():
     """Send every reminder that is due. Safe to call as often as you like."""
+    run_email_reminders()
     if not can_send():
         return {"skipped": "WhatsApp is not connected"}
     now = now_ist()
@@ -362,6 +432,9 @@ def auto_reply(wa, name, text):
     if t in ("4", "HUMAN", "STAFF", "TEAM", "HELP"):
         log("alert", f"{name or p10} asked to talk to the team on WhatsApp")
         return "Thank you. Our team has been told and will reply here as soon as possible."
+    answered, _photo = knowledge.answer(text)
+    if answered:
+        return answered
     return render(au["template"], {"clinic": clinic_name(), "site": site_url()})
 
 
@@ -375,6 +448,10 @@ def on_inbound(wa, name, text):
         ok, err = send(wa, "reply", reply, None, None, name, respect_optout=False)
         if ok:
             touch("autoreply")
+            photo = knowledge.answer(text)[1] if get_auto("autoreply")["enabled"] else None
+            if photo and photo[0] and not dry_run():
+                wamid, perr = post_meta({"messaging_product": "whatsapp", "to": wa_number(wa), "type": "image", "image": {"link": photo[0], "caption": photo[1]}})
+                record(wa_number(wa), name, f"[photo] {photo[1]}", "reply", "failed" if perr else "sent", wamid, perr)
         else:
             log("alert", f"Auto-reply to {name or wa} failed: {err}")
 

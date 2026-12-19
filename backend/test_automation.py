@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import automation
+import emailer
 import db
 import main
 
@@ -336,3 +337,65 @@ def test_chat_list_shows_messages_with_status_and_clears_unread(client):
     assert client.post("/api/whatsapp/read", json={"to": "9876543210", "text": ""}).status_code == 200
     c2 = next(x for x in client.get("/api/whatsapp/conversations").json()["conversations"] if x["id"] == "919876543210")
     assert c2["unread"] == 0
+
+
+# ───────── email + clinic knowledge ─────────
+MAILS = []
+
+
+@pytest.fixture
+def mail(monkeypatch):
+    MAILS.clear()
+    monkeypatch.setenv("SMTP_HOST", "smtp.test"); monkeypatch.setenv("SMTP_USER", "clinic@test"); monkeypatch.setenv("SMTP_PASS", "x")
+    monkeypatch.setenv("STAFF_EMAIL", "doc@test")
+    monkeypatch.setattr(emailer, "deliver", lambda to, subject, text, html=None: MAILS.append((to, subject, text)) or None)
+    db.q("DELETE FROM email_log")
+
+
+def book_email(c, **kw):
+    d = next(datetime.now() + timedelta(days=i) for i in range(1, 15) if (datetime.now() + timedelta(days=i)).weekday() in (0, 1, 2, 3, 4))
+    r = c.post("/api/public/appointments", json={"name": "Rahul Sharma", "phone": "9876543210", "email": "rahul@x.com", "doctorId": "dr-1", "reason": "Check-up",
+                                                  "date": d.strftime("%Y-%m-%d"), "time": "10:00 AM", "waConsent": kw.get("consent", True)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_emails_go_out_once_even_without_whatsapp_consent(client, mail):
+    a = book_email(client, consent=False)
+    to_patient = [m for m in MAILS if m[0] == "rahul@x.com"]
+    assert len(to_patient) == 1 and "received your appointment request" in to_patient[0][2]
+    assert len([m for m in MAILS if m[0] == "doc@test"]) == 1, "clinic is emailed about the new request"
+    client.patch(f"/api/admin/appointments/{a["id"]}", json={"status": "confirmed"})
+    client.patch(f"/api/admin/appointments/{a["id"]}", json={"status": "confirmed"})
+    assert len([m for m in MAILS if m[0] == "rahul@x.com" and "confirmed" in m[1].lower()]) == 1
+    st = client.get("/api/admin/state").json()
+    assert [e["kind"] for e in next(x for x in st["appointments"] if x["id"] == a["id"])["emails"]] == ["ack", "confirmed"]
+
+
+def test_no_email_without_smtp(client, monkeypatch):
+    for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASS"):
+        monkeypatch.delenv(k, raising=False)
+    db.q("DELETE FROM email_log")
+    book_email(client)
+    assert db.q("SELECT count(*) n FROM email_log", one=True)["n"] == 0
+
+
+def test_assistant_answers_from_clinic_details(client):
+    db.q("INSERT INTO settings (key,value) VALUES ('clinic',%s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+         (main.Jsonb({"addressFull": "Shop 26, Global City, Virar", "hours": "Mon-Sat 10-8", "phoneDisplay": "+91 99999 00000", "email": "hi@clinic.test", "mapUrl": "https://maps.test/x"}),))
+    import knowledge
+    assert "Shop 26, Global City" in knowledge.answer("clinic kahan hai? address batao")[0] and "https://maps.test/x" in knowledge.answer("location")[0]
+    assert "Mon-Sat 10-8" in knowledge.answer("what are your timings")[0]
+    assert "hi@clinic.test" in knowledge.answer("email id?")[0]
+    assert "Dr." in knowledge.answer("which doctors do you have")[0]
+    assert "examination" in knowledge.answer("implant ka price kitna hai")[0] and "₹" not in knowledge.answer("fees")[0]
+    assert "call us now" in knowledge.answer("bahut dard ho raha hai")[0]
+    assert knowledge.answer("asdf qwer")[0] is None
+
+
+def test_assistant_test_endpoint_answers_on_whatsapp(client):
+    r = client.post("/api/admin/assistant-test", json={"phone": "9876543210", "text": "timings kya hai?"})
+    assert r.status_code == 200
+    assert any("hours" in t.lower() or "see our website" in t.lower() for t in texts("919876543210"))
+    r = client.post("/api/admin/assistant-test", json={"phone": "12345", "text": "hi"})
+    assert r.status_code == 422

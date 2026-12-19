@@ -114,3 +114,15 @@ CREATE TABLE IF NOT EXISTS wa_optout (
   phone  text PRIMARY KEY,                      -- 91XXXXXXXXXX
   at     timestamptz NOT NULL DEFAULT now()
 );
+
+-- ───────── appointment emails (one row per email sent; the unique key makes each one go out only once) ─────────
+CREATE TABLE IF NOT EXISTS email_log (
+  id             bigserial PRIMARY KEY,
+  appointment_id text NOT NULL,
+  kind           text NOT NULL,
+  to_addr        text NOT NULL,
+  status         text NOT NULL DEFAULT 'sending',
+  error          text,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (appointment_id, kind, to_addr)
+);

@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 import automation  # noqa: E402
+import emailer  # noqa: E402
 import db  # noqa: E402  (after load_dotenv so DATABASE_URL is read)
 
 TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
@@ -301,12 +302,15 @@ def admin_state(_: None = Depends(admin)):
     s = db.q("SELECT value FROM settings WHERE key='clinic'", one=True)
     autos = automation.all_autos()
     msgs = automation.messages_for([a["id"] for a in appts])
+    mails = emailer.emails_for([a["id"] for a in appts])
     for a in appts:
         a["messages"] = msgs.get(a["id"], [])
+        a["emails"] = [m for m in mails.get(a["id"], []) if m["kind"] != "team"]
     log = [{"id": f"l{r['id']}", "type": r["type"], "text": r["text"], "at": ms(r["at"])} for r in db.q("SELECT * FROM activity_log ORDER BY at DESC LIMIT 60")]
     reqs = [{**r, "createdAt": ms(r["created_at"])} for r in db.q("SELECT * FROM doctor_requests ORDER BY created_at DESC LIMIT 50")]
     return {"appointments": appts, "doctors": docs, "settings": (s or {}).get("value", {}), "automations": autos, "log": log, "doctorRequests": reqs, "protected": PROTECTED,
-            "whatsapp": {"mode": automation.mode(), "staffAlerts": bool(automation.staff_numbers()), "cron": bool(os.getenv("CRON_SECRET"))}}
+            "whatsapp": {"mode": automation.mode(), "staffAlerts": bool(automation.staff_numbers()), "cron": bool(os.getenv("CRON_SECRET")),
+                         "email": "test" if emailer.dry_run() else ("on" if emailer.ready() else "off"), "staffEmail": bool(emailer.staff_emails())}}
 
 
 class StatusIn(BaseModel):
@@ -364,6 +368,8 @@ class SettingsIn(BaseModel):
     hours: str = ""
     whatsapp: str = ""
     addressFull: str = ""
+    email: str = ""
+    mapUrl: str = ""
 
 
 @app.put("/api/admin/settings")
@@ -484,6 +490,24 @@ def conversations(_: None = Depends(admin)):
                     "at": int(p["last"] * 1000),
                     "msgs": [[r["direction"], r["text"], max(0, int((now - r["ts"]) / 60)), r.get("status"), r.get("kind")] for r in rows]})
     return {"conversations": out}
+
+
+class AssistantTest(BaseModel):
+    phone: str
+    text: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/admin/assistant-test")
+async def assistant_test(t: AssistantTest, _: None = Depends(admin)):
+    """Pretend this patient just wrote this message: the assistant answers for real on WhatsApp (works even before Meta
+    forwards incoming messages, so staff can check the answers)."""
+    phone = clean_phone(t.phone)
+    wa = "91" + phone
+    now = time.time()
+    db.q("INSERT INTO wa_messages (phone,name,direction,text,ts,unread,kind) VALUES (%s,%s,'in',%s,%s,0,'in')", (wa, "Test patient", t.text, int(now)))
+    db.q("DELETE FROM wa_messages WHERE phone=%s AND kind='reply' AND ts > %s", (wa, int(now) - 30))   # allow back-to-back tests
+    await run_in_threadpool(automation.on_inbound, wa, "Test patient", t.text)
+    return {"ok": True}
 
 
 @app.post("/api/whatsapp/read")
