@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 import automation  # noqa: E402
 import emailer  # noqa: E402
+import instagram  # noqa: E402
 import db  # noqa: E402  (after load_dotenv so DATABASE_URL is read)
 
 TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
@@ -310,7 +311,7 @@ def admin_state(_: None = Depends(admin)):
     reqs = [{**r, "createdAt": ms(r["created_at"])} for r in db.q("SELECT * FROM doctor_requests ORDER BY created_at DESC LIMIT 50")]
     return {"appointments": appts, "doctors": docs, "settings": (s or {}).get("value", {}), "automations": autos, "log": log, "doctorRequests": reqs, "protected": PROTECTED,
             "whatsapp": {"mode": automation.mode(), "staffAlerts": bool(automation.staff_numbers()), "cron": bool(os.getenv("CRON_SECRET")),
-                         "email": "test" if emailer.dry_run() else ("on" if emailer.ready() else "off"), "staffEmail": bool(emailer.staff_emails())}}
+                         "email": "test" if emailer.dry_run() else ("on" if emailer.ready() else "off"), "staffEmail": bool(emailer.staff_emails()), "instagram": "test" if instagram.dry_run() else ("on" if instagram.ready() else "off")}}
 
 
 class StatusIn(BaseModel):
@@ -402,6 +403,7 @@ def add_log(l: LogIn, _: None = Depends(admin)):
 
 
 # ───────── WhatsApp (Meta Cloud API) ─────────
+@app.get("/webhook/instagram", response_class=PlainTextResponse)
 @app.get("/webhook/whatsapp", response_class=PlainTextResponse)
 def verify(mode: str = Query(None, alias="hub.mode"), token: str = Query(None, alias="hub.verify_token"),
            challenge: str = Query(None, alias="hub.challenge")):
@@ -410,6 +412,7 @@ def verify(mode: str = Query(None, alias="hub.mode"), token: str = Query(None, a
     raise HTTPException(403, "Verify token mismatch.")
 
 
+@app.post("/webhook/instagram")
 @app.post("/webhook/whatsapp")
 async def incoming(request: Request, x_hub_signature_256: Optional[str] = Header(None)):
     raw = await request.body()
@@ -420,6 +423,9 @@ async def incoming(request: Request, x_hub_signature_256: Optional[str] = Header
     body = await request.json()
 
     def store():
+        if body.get("object") == "instagram":
+            instagram.handle_payload(body)
+            return
         for entry in body.get("entry", []):
             for change in entry.get("changes", []):
                 v = change.get("value", {})
@@ -454,6 +460,13 @@ class Outgoing(BaseModel):
 
 @app.post("/api/whatsapp/send")
 async def send(msg: Outgoing, _: None = Depends(admin)):
+    if msg.to.startswith(instagram.PREFIX):
+        if not instagram.can_send():
+            raise HTTPException(400, "Set IG_ACCESS_TOKEN and IG_ACCOUNT_ID on the server.")
+        ok, err = await run_in_threadpool(instagram.send, msg.to, msg.text, "manual")
+        if not ok:
+            raise HTTPException(502, err or "Meta rejected the message.")
+        return {"ok": True}
     if not automation.can_send():
         raise HTTPException(400, "Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in .env.")
     ok, err = await run_in_threadpool(lambda: automation.send(msg.to, "manual", msg.text, None, None, msg.to, respect_optout=False))
@@ -464,14 +477,15 @@ async def send(msg: Outgoing, _: None = Depends(admin)):
 
 @app.get("/api/whatsapp/status")
 async def wa_status(_: None = Depends(admin)):
+    ig = "test" if instagram.dry_run() else ("on" if instagram.ready() else "off")
     if not (TOKEN and PHONE_ID):
-        return {"connected": False, "message": "Backend is running, but WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID are missing in .env."}
+        return {"connected": False, "instagram": ig, "message": "Backend is running, but WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID are missing in .env."}
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.get(f"{GRAPH}/{PHONE_ID}", params={"fields": "display_phone_number,quality_rating,verified_name"}, headers={"Authorization": f"Bearer {TOKEN}"})
     if r.status_code >= 400:
-        return {"connected": False, "message": r.json().get("error", {}).get("message", "Meta rejected the token.")}
+        return {"connected": False, "instagram": ig, "message": r.json().get("error", {}).get("message", "Meta rejected the token.")}
     d = r.json()
-    return {"connected": True, "phone": d.get("display_phone_number"), "quality": d.get("quality_rating"), "name": d.get("verified_name")}
+    return {"connected": True, "instagram": ig, "phone": d.get("display_phone_number"), "quality": d.get("quality_rating"), "name": d.get("verified_name")}
 
 
 @app.get("/api/whatsapp/conversations")
@@ -486,7 +500,8 @@ def conversations(_: None = Depends(admin)):
         unread = sum(r["unread"] or 0 for r in rows)
         # "bot" = the system answered; "staff" = the patient wrote last and a person should look
         handled = "staff" if (last["direction"] == "in" or unread) else "bot"
-        out.append({"id": p["phone"], "name": name, "phone": p["phone"][-10:], "unread": unread, "handled": handled,
+        ig = p["phone"].startswith(instagram.PREFIX)
+        out.append({"id": p["phone"], "channel": "ig" if ig else "wa", "name": name, "phone": "" if ig else p["phone"][-10:], "unread": unread, "handled": handled,
                     "at": int(p["last"] * 1000),
                     "msgs": [[r["direction"], r["text"], max(0, int((now - r["ts"]) / 60)), r.get("status"), r.get("kind")] for r in rows]})
     return {"conversations": out}
@@ -513,7 +528,8 @@ async def assistant_test(t: AssistantTest, _: None = Depends(admin)):
 @app.post("/api/whatsapp/read")
 def mark_read(msg: Outgoing, _: None = Depends(admin)):
     """Staff opened this chat: clear its unread count. (Reuses the {to,text} body; only `to` is used.)"""
-    db.q("UPDATE wa_messages SET unread=0 WHERE phone=%s AND unread>0", ("91" + "".join(c for c in msg.to if c.isdigit())[-10:],))
+    key = msg.to if msg.to.startswith(instagram.PREFIX) else "91" + "".join(c for c in msg.to if c.isdigit())[-10:]
+    db.q("UPDATE wa_messages SET unread=0 WHERE phone=%s AND unread>0", (key,))
     return {"ok": True}
 
 

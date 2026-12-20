@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Plus, Pencil, Trash2, Stethoscope, Clock, Check, Save, MessageCircle, Phone, Send, Inbox, CheckCheck, Bot,
-  UserRound, ArrowLeft, ExternalLink, CircleDot, Camera, Copy, RefreshCw, Link2,
+  UserRound, ArrowLeft, ExternalLink, CircleDot, Camera, Copy, RefreshCw, Link2, Instagram,
 } from 'lucide-react';
 import { clinic } from './data.js';
 import {
@@ -199,7 +199,7 @@ export function ClinicSettings({ onLog }) {
 /* ───────── WhatsApp dashboard (demo) ───────── */
 
 const mins = (m) => Date.now() - m * 60000;
-const SAMPLE_CHATS = [
+export const SAMPLE_CHATS = [
   { id: 'c1', name: 'Riya Sharma', phone: '9876500011', unread: 1, handled: 'bot', at: mins(4), msgs: [
     ['in', 'Hi, I want to book a teeth whitening appointment', 9], ['out', 'Welcome to Sparkling Whites! Reply 1 to book, 2 to check a booking, 3 to speak with our team.', 9],
     ['in', '1', 8], ['out', 'Which treatment do you need?', 8], ['in', 'Teeth whitening, Saturday evening', 4] ] },
@@ -266,17 +266,40 @@ function MetaConnect({ onLive }) {
   );
 }
 
-export function WhatsAppDash({ autos, log }) {
-  const [open, setOpen] = useState(null);
+function InstagramCard({ connected }) {
+  const [state, setState] = useState(null);
+  useEffect(() => { if (connected) waStatus().then((r) => setState(r.instagram || 'off')).catch(() => {}); }, [connected]);
+  const on = state === 'on' || state === 'test';
+  const hook = `${getWaConfig().backendUrl || 'https://YOUR-BACKEND'}/webhook/instagram`;
+  return (
+    <div className={`auto wa-status${on ? ' is-on' : ''}`}>
+      <div className="auto__head">
+        <span className="auto__icon" aria-hidden="true"><Instagram size={22} /></span>
+        <div className="auto__title">
+          <h3>{on ? 'Instagram connected' : 'Instagram not connected yet'}</h3>
+          <p>{on ? 'Direct messages arrive in Chats and the assistant answers them.' : 'Connect the clinic Instagram account to answer direct messages here, with the same assistant as WhatsApp.'}</p>
+        </div>
+      </div>
+      {!on && (
+        <ol className="wa-steps">
+          <li><CircleDot size={15} aria-hidden="true" /> Make the Instagram account Professional (Business) and link it to the clinic Facebook Page</li>
+          <li><CircleDot size={15} aria-hidden="true" /> In your Meta app add the Instagram product, allow access to messages, and generate a token</li>
+          <li><CircleDot size={15} aria-hidden="true" /> On the server set <code>IG_ACCESS_TOKEN</code> and <code>IG_ACCOUNT_ID</code></li>
+          <li><CircleDot size={15} aria-hidden="true" /> Webhook callback URL <code>{hook}</code>, same verify token as WhatsApp, subscribe to <b>messages</b></li>
+        </ol>
+      )}
+    </div>
+  );
+}
+
+export function WhatsAppDash({ autos, log, onOpenChats }) {
   const [live, setLive] = useState({ on: false, chats: null });
   const settings = getSettings();
   const connected = live.on;
   const CHATS = live.on ? (live.chats || []) : SAMPLE_CHATS;
-  const [reply, setReply] = useState('');
   const [testPhone, setTestPhone] = useState('');
   const [testQ, setTestQ] = useState('');
   const [testMsg, setTestMsg] = useState('');
-  const [sendMsg, setSendMsg] = useState('');
   const refresh = () => waConversations().then((d) => setLive({ on: true, chats: d.conversations || [] })).catch(() => {});
   useEffect(() => {
     if (!getWaConfig().backendUrl || !getAdminKey()) return undefined;
@@ -284,50 +307,9 @@ export function WhatsAppDash({ autos, log }) {
     const t = setInterval(() => { if (!document.hidden) refresh(); }, 15000);   // new messages show up by themselves
     return () => clearInterval(t);
   }, []);
-  useEffect(() => { if (open && live.on) waMarkRead(open).then(refresh).catch(() => {}); }, [open]);
   const waOn = autos.filter((a) => a.channel.toLowerCase().includes('whatsapp') && a.enabled).length;
   const sentToday = log.filter((l) => l.type !== 'staff' && l.at >= Date.now() - 86400000).length;
   const unread = CHATS.reduce((n, c) => n + c.unread, 0);
-  const chat = CHATS.find((c) => c.id === open);
-
-  if (chat) {
-    return (
-      <section aria-labelledby="chat-title">
-        <button type="button" className="linkbtn" onClick={() => setOpen(null)}><ArrowLeft size={16} aria-hidden="true" /> All chats</button>
-        <div className="wa-head">
-          <span className="avatar" aria-hidden="true">{initials(chat.name)}</span>
-          <div><h2 id="chat-title">{chat.name}</h2><p>+91 {chat.phone} · {chat.handled === 'bot' ? 'Answered by the assistant' : 'Needs a person from the clinic'}</p></div>
-        </div>
-        <ol className="wa-thread wa-thread--phone">
-          {chat.msgs.map(([dir, text, ago, status, kind], i) => (
-            <li key={i} className={`wa-msg wa-msg--${dir}`}>
-              <p>{text}</p>
-              <small>
-                {timeAgo(mins(ago))}
-                {dir === 'out' && kind && kind !== 'manual' && ' · automatic'}
-                {dir === 'out' && kind === 'manual' && ' · sent by staff'}
-                {dir === 'out' && status === 'failed' && <b className="wa-fail"> · not delivered</b>}
-                {dir === 'out' && (status === 'delivered' || status === 'read') && <CheckCheck size={13} className={status === 'read' ? 'wa-tick wa-tick--read' : 'wa-tick'} aria-label={status} />}
-                {dir === 'out' && status === 'test' && ' · test only'}
-              </small>
-            </li>
-          ))}
-        </ol>
-        {live.on && (
-          <form className="wa-reply" onSubmit={(e) => { e.preventDefault(); if (!reply.trim()) return; setSendMsg('Sending…'); waSend(`91${chat.phone}`, reply.trim()).then(() => { setReply(''); setSendMsg(''); refresh(); }).catch((er) => setSendMsg(er.message)); }}>
-            <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a reply…" aria-label="Reply" />
-            <button className="btn btn--primary" type="submit"><Send size={16} aria-hidden="true" /> Send</button>
-            {sendMsg && <small className="wa-note" role="status">{sendMsg}{sendMsg.includes('24') ? '' : ''}</small>}
-          </form>
-        )}
-        <p className="hint">WhatsApp lets you type a free reply only within 24 hours after the patient last wrote to you.</p>
-        <div className="req__actions">
-          <a className="btn btn--primary" href={`https://wa.me/91${chat.phone}`} target="_blank" rel="noreferrer"><MessageCircle size={18} aria-hidden="true" /> Reply on WhatsApp</a>
-          <a className="btn btn--ghost" href={`tel:+91${chat.phone}`}><Phone size={18} aria-hidden="true" /> Call</a>
-        </div>
-      </section>
-    );
-  }
 
   return (
     <section aria-labelledby="wa-title">
@@ -369,25 +351,18 @@ export function WhatsAppDash({ autos, log }) {
         </form>
       )}
 
-      <h3 className="adm-h adm-h--sm">Conversations {connected && <button type="button" className="linkbtn" onClick={refresh}><RefreshCw size={14} aria-hidden="true" /> Refresh</button>}</h3>
-      {connected && CHATS.length === 0 && <p className="adm-sub">No chats yet. They appear here after the first WhatsApp message is sent or received.</p>}
-      <ul className="reqs">
-        {CHATS.map((c) => (
-          <li key={c.id}>
-            <button type="button" className={`req wa-chat${c.unread ? ' req--new' : ''}`} onClick={() => setOpen(c.id)}>
-              <span className="req__who">
-                <span className="avatar" aria-hidden="true">{initials(c.name)}</span>
-                <span><b>{c.name}</b><small><Clock size={13} aria-hidden="true" /> {timeAgo(c.at)}</small></span>
-              </span>
-              <span className="req__what">
-                <b>{c.msgs[c.msgs.length - 1]?.[1] || ''}</b>
-                <small>{c.handled === 'bot' ? <><Bot size={13} aria-hidden="true" /> Assistant</> : <><UserRound size={13} aria-hidden="true" /> Clinic team</>}</small>
-              </span>
-              {c.unread > 0 && <span className="wa-badge" aria-label={`${c.unread} unread`}>{c.unread}</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div className="auto wa-status is-on">
+        <div className="auto__head">
+          <span className="auto__icon" aria-hidden="true"><MessageCircle size={22} /></span>
+          <div className="auto__title">
+            <h3>Chats</h3>
+            <p>{unread > 0 ? `${unread} unread. ` : ''}Open WhatsApp and Instagram conversations in one inbox, read them like a chat and reply.</p>
+          </div>
+          <button type="button" className="btn btn--primary" onClick={onOpenChats}><MessageCircle size={16} aria-hidden="true" /> Open chats</button>
+        </div>
+      </div>
+
+      <InstagramCard connected={live.on} />
 
       <h3 className="adm-h adm-h--sm">Recent WhatsApp activity</h3>
       <ol className="log">

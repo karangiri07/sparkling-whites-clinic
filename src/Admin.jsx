@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox, Zap, Activity, ArrowLeft, Search, Phone, MessageCircle, Clock, CalendarDays, Info,
-  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown, LogOut, Download, Check, X,
+  Bell, Send, RotateCcw, ChevronDown, UserRound, Stethoscope, Settings2, Crown, LogOut, Download, Check, X, MessagesSquare,
 } from 'lucide-react';
 import { clinic } from './data.js';
 import {
@@ -12,6 +12,7 @@ import { saveAdminKey, clearAdminKey } from './waApi.js';
 import { apiOn, hasAdminKey, adminLogin, adminState, patchStatus, putAutomation, addLogRemote, downloadCsv } from './api.js';
 import { hydrate } from './clinicStore.js';
 import { Doctors, ClinicSettings, WhatsAppDash } from './AdminExtra.jsx';
+import Chats from './Chats.jsx';
 import { navigate } from './route.js';
 import './admin.css';
 
@@ -404,6 +405,7 @@ export default function Admin() {
   const tabs = [
     { id: 'requests', label: 'Requests', icon: Inbox, badge: waiting },
     { id: 'doctors', label: 'Doctors', icon: Stethoscope },
+    { id: 'chats', label: 'Chats', icon: MessagesSquare },
     { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
     { id: 'automations', label: 'Automations', icon: Zap },
     { id: 'activity', label: 'Activity', icon: Activity },
@@ -508,7 +510,8 @@ export default function Admin() {
 
           {tab === 'requests' && <Requests requests={requests} setStatus={setStatus} ackTemplate={ackTemplate} onExport={remote ? exportData : null} />}
           {tab === 'doctors' && <Doctors onLog={logStaff} />}
-          {tab === 'whatsapp' && <WhatsAppDash autos={autos} log={log} />}
+          {tab === 'chats' && <Chats />}
+          {tab === 'whatsapp' && <WhatsAppDash autos={autos} log={log} onOpenChats={() => { setTab('chats'); window.scrollTo(0, 0); }} />}
           {tab === 'clinic' && <ClinicSettings onLog={logStaff} />}
           {tab === 'automations' && (
             <Automations autos={autos} wa={remote?.whatsapp}

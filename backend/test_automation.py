@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 import automation
 import emailer
+import instagram
 import db
 import main
 
@@ -399,3 +400,53 @@ def test_assistant_test_endpoint_answers_on_whatsapp(client):
     assert any("hours" in t.lower() or "see our website" in t.lower() for t in texts("919876543210"))
     r = client.post("/api/admin/assistant-test", json={"phone": "12345", "text": "hi"})
     assert r.status_code == 422
+
+
+# ───────── Instagram ─────────
+IGSENT = []
+
+
+@pytest.fixture
+def ig(monkeypatch):
+    IGSENT.clear()
+    monkeypatch.setenv("IG_ACCESS_TOKEN", "t"); monkeypatch.setenv("IG_ACCOUNT_ID", "555")
+    monkeypatch.setattr(instagram, "post_meta", lambda payload: IGSENT.append(payload) or ("m1", None))
+    monkeypatch.setattr(instagram, "profile", lambda igsid: "Asha Patil")
+    db.q("DELETE FROM wa_messages WHERE channel='ig'")
+
+
+def ig_event(text, sender="777", echo=False):
+    return {"object": "instagram", "entry": [{"id": "555", "messaging": [{"sender": {"id": sender}, "recipient": {"id": "555"},
+            "message": {"mid": "mid1", "text": text, **({"is_echo": True} if echo else {})}}]}]}
+
+
+def test_instagram_dm_is_stored_and_answered(client, ig):
+    r = client.post("/webhook/instagram", json=ig_event("clinic ka address kya hai?"))
+    assert r.status_code == 200
+    assert len(IGSENT) == 1 and IGSENT[0]["recipient"]["id"] == "777"
+    chats = client.get("/api/whatsapp/conversations").json()["conversations"]
+    c = next(x for x in chats if x["id"] == "ig:777")
+    assert c["channel"] == "ig" and c["name"] == "Asha Patil" and c["unread"] == 1
+    assert [m[0] for m in c["msgs"]] == ["in", "out"]
+
+
+def test_instagram_echo_and_own_messages_ignored(client, ig):
+    client.post("/webhook/instagram", json=ig_event("hello", echo=True))
+    client.post("/webhook/instagram", json=ig_event("hello", sender="555"))
+    assert IGSENT == [] and db.q("SELECT count(*) n FROM wa_messages WHERE channel='ig'", one=True)["n"] == 0
+
+
+def test_staff_can_reply_on_instagram_and_clear_unread(client, ig):
+    client.post("/webhook/instagram", json=ig_event("hi"))
+    IGSENT.clear()
+    assert client.post("/api/whatsapp/send", json={"to": "ig:777", "text": "Thank you!"}).status_code == 200
+    assert IGSENT[0]["message"]["text"] == "Thank you!"
+    assert client.post("/api/whatsapp/read", json={"to": "ig:777", "text": ""}).status_code == 200
+    c = next(x for x in client.get("/api/whatsapp/conversations").json()["conversations"] if x["id"] == "ig:777")
+    assert c["unread"] == 0
+
+
+def test_instagram_webhook_verify(client, monkeypatch):
+    monkeypatch.setattr(main, "VERIFY", "tok")
+    assert client.get("/webhook/instagram?hub.mode=subscribe&hub.verify_token=tok&hub.challenge=42").text == "42"
+    assert client.get("/webhook/instagram?hub.mode=subscribe&hub.verify_token=bad&hub.challenge=42").status_code == 403

@@ -50,3 +50,18 @@ The assistant answers free-text questions in English / Hindi / Hinglish from /ad
 
 ## Emails (optional)
 Render env: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER=your Gmail, SMTP_PASS=Gmail App Password (Google Account -> Security -> 2-Step Verification -> App passwords), STAFF_EMAIL=clinic inbox. Patients who typed an email get: request received, confirmed, cancelled, 24 h and 2 h reminders. The clinic gets one email per new booking. Each email goes once. Test first with EMAIL_DRY_RUN=1.
+
+---
+
+## Instagram messages (optional)
+
+Instagram DMs show in the same **Chats** screen as WhatsApp. The same auto-answer (timings, address, treatments) replies.
+
+1. The clinic's Instagram must be a **Professional** (Business/Creator) account linked to a Facebook Page.
+2. In your Meta app, add the **Instagram** product and the permission `instagram_manage_messages`.
+3. Generate an access token and note the Instagram account id.
+4. On Render add: `IG_ACCESS_TOKEN`, `IG_ACCOUNT_ID` (and `IG_GRAPH_HOST=graph.instagram.com` only if your token is an Instagram-Login token).
+5. In Meta → Instagram → Webhooks set Callback URL `https://YOUR-BACKEND/webhook/instagram` and the **same** verify token as WhatsApp. Subscribe to `messages`.
+6. Never put tokens in the website or GitHub; only in Render.
+
+Limits: in Development mode only people added as app testers can message the account. Replies are allowed within 24 hours of their last message.

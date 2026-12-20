@@ -126,3 +126,6 @@ CREATE TABLE IF NOT EXISTS email_log (
   created_at     timestamptz NOT NULL DEFAULT now(),
   UNIQUE (appointment_id, kind, to_addr)
 );
+
+-- Which app a chat belongs to: wa (WhatsApp) or ig (Instagram direct messages)
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'wa';
