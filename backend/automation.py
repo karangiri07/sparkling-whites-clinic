@@ -78,6 +78,12 @@ def wa_number(phone: str) -> str:
     return "91" + re.sub(r"\D", "", phone or "")[-10:]
 
 
+def demo_number():
+    """WA_DEMO_REDIRECT=10-digit number: send all patient messages there (demo/test number rules)."""
+    d = re.sub(r"\D", "", os.getenv("WA_DEMO_REDIRECT", ""))[-10:]
+    return "91" + d if re.fullmatch(r"[6-9]\d{9}", d) else ""
+
+
 def now_ist(): return datetime.now(IST)
 
 
@@ -162,6 +168,9 @@ def record(wa, name, text, kind, status, wamid=None, error=None, appt=None):
 def send(to, kind, text, params=None, appt=None, name=None, respect_optout=True):
     """Send one WhatsApp message and save it. Returns (ok, error)."""
     wa = wa_number(to)
+    demo = demo_number()
+    if demo and kind not in STAFF_KINDS and kind not in ("manual", "reply"):
+        wa = demo   # demo mode: every patient message goes to the owner's own phone
     if respect_optout and kind != "manual" and kind not in STAFF_KINDS and is_opted_out(wa):
         return False, "Patient replied STOP"
     if dry_run():

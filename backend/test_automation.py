@@ -450,3 +450,11 @@ def test_instagram_webhook_verify(client, monkeypatch):
     monkeypatch.setattr(main, "VERIFY", "tok")
     assert client.get("/webhook/instagram?hub.mode=subscribe&hub.verify_token=tok&hub.challenge=42").text == "42"
     assert client.get("/webhook/instagram?hub.mode=subscribe&hub.verify_token=bad&hub.challenge=42").status_code == 403
+
+
+def test_demo_redirect_sends_patient_messages_to_owner_number(client, monkeypatch):
+    monkeypatch.setenv("WA_DEMO_REDIRECT", "7841942934")
+    a = book(client, phone="9000000001")
+    assert len(texts("917841942934")) == 1 and "received your request" in texts("917841942934")[0]
+    assert texts("919000000001") == []
+    assert len(texts("919876500001")) == 1, "team alert still goes to staff"

@@ -873,3 +873,7 @@ a, button, summary { touch-action: manipulation; }
 .legal ul, .legal ol { padding-left: 20px; margin: 6px 0; }
 .legal a { color: #0a7d71; text-decoration: underline; }
 .appt-form label small { font-weight: 500; }
+
+.appt-more { margin: 4px 0 12px; }
+.appt-more summary { cursor: pointer; padding: 10px 0; color: var(--brand, #0a7d71); font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.appt-more .appt-grid { padding-top: 6px; }
